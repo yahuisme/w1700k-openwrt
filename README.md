@@ -9,10 +9,8 @@
 
 先选发行版，再从对应 Release 下载。不要混用不同发行版或不同 Release 的镜像。
 
-| 发行版 | Release 标签前缀 | 下载 |
-| --- | --- | --- |
-| OpenWrt | `W1700K-OpenWrt-r<revision>-YY.MM.DD_HH.MM.SS` | [OpenWrt Releases](https://github.com/yahuisme/w1700k-openwrt/releases?q=W1700K-OpenWrt-) |
-| ImmortalWrt | `W1700K-ImmortalWrt-r<revision>-YY.MM.DD_HH.MM.SS` | [ImmortalWrt Releases](https://github.com/yahuisme/w1700k-openwrt/releases?q=W1700K-ImmortalWrt-) |
+- [OpenWrt Releases](https://github.com/yahuisme/w1700k-openwrt/releases?q=W1700K-OpenWrt-)
+- [ImmortalWrt Releases](https://github.com/yahuisme/w1700k-openwrt/releases?q=W1700K-ImmortalWrt-)
 
 每个 Release 提供三个镜像，按文件名后缀区分用途：
 
@@ -55,7 +53,7 @@
 | [FlowSense](https://github.com/yahuisme/packages/tree/main/luci-app-airoha-flowsense) | 流量与加速管理 |
 | [WiFi 7](https://github.com/yahuisme/packages/tree/main/luci-app-wifi7) | 无线射频与 MLO 管理 |
 | 网络唤醒 | 唤醒局域网设备 |
-| 网页终端 | 浏览器终端访问 |
+| 网页终端 | 在浏览器中使用终端 |
 
 ## Aurora 更新
 
@@ -66,8 +64,7 @@ Aurora 主题、配置应用和中文包可通过作者的签名 APK 源更新�
 两个发行版使用相同默认值，首次启动或不保留配置升级后生效。
 
 - 管理地址：`192.168.8.1`
-- 用户名：`root`
-- 管理密码：无
+- 登录：`root`，初始密码留空；首次登录后请设置管理员密码
 - Wi-Fi 密码：`12345678`
 
 区域为 US，2.4/5 GHz 使用 WPA2-PSK，6 GHz 使用 WPA3-SAE。

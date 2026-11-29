@@ -45,9 +45,8 @@ class InstallerDocsTest(unittest.TestCase):
                 self.assertIn('会清除原有系统与配置', text)
                 self.assertIn('UBI2 兼容版本为 2.0', text)
                 preparation = text.split('## 1. 准备', 1)[1].split('## 2.', 1)[0]
-                self.assertIn('128 KiB 擦除块、2 KiB 页', preparation)
-                self.assertIn('无法确认 NAND 规格，请先停止，不要写入 Chainloader', preparation)
-                self.assertIn('本机的串口启动日志或对应 NAND 芯片的数据手册', preparation)
+                self.assertIn('](installer/README.md#硬件要求)', preparation)
+                self.assertNotRegex(preparation, r'\b(?:128|256) KiB\b|NAND 芯片的数据手册')
                 self.assertNotRegex(text, r'跳过|只执行|只需第二个|mtd list')
                 flash, _ = text.split('### 写入 Chainloader', 1)[1].split('### 启动 Installer', 1)
                 self.assertIn('不能在替换版 U-Boot 中执行', flash.split('```', 1)[0])
@@ -66,7 +65,7 @@ class InstallerDocsTest(unittest.TestCase):
                 self.assertIn('每步确认成功后再继续；如有报错，停在原厂 U-Boot，不要重启', flash.split(blocks[1], 1)[0])
                 installer = text.split('### 启动 Installer', 1)[1].split('## 4.', 1)[0]
                 self.assertIn('默认只有约 3 秒；立即用方向键', installer)
-                self.assertIn('重新开机进入 Chainloader 菜单即可，不用重复写入 Chainloader', installer)
+                self.assertIn('重启进入 Chainloader 菜单即可，无需重刷', installer)
                 self.assertIn('只放这次下载的两个文件', text)
                 filename = f'{system}-airoha-an7581-gemtek_w1700k-ubi-initramfs-installer.itb'
                 self.assertIn(f'`{filename}`', installer)
@@ -75,6 +74,9 @@ class InstallerDocsTest(unittest.TestCase):
                                 installer.index('`yes` 并按 Enter'))
                 for value in ('`yes` 并按 Enter', 'DHCP 获得的 IPv4 默认网关', 'TTL 串口启动日志'):
                     self.assertIn(value, text)
+        self.assertIn('## 硬件要求\n', installer_readme)
+        self.assertIn('擦除块为 128 KiB、页大小为 2 KiB', installer_readme)
+        self.assertIn('规格不符或不明时，不要写入 Chainloader', installer_readme)
         self.assertIn('两个发行版各自构建和发布', readme)
         self.assertIn('只保留各自最新一版', readme)
         self.assertIn('## 首次刷机 / 完整重装（含救砖）\n', readme)

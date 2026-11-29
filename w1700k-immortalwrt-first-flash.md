@@ -6,10 +6,7 @@
 
 ## 1. 准备
 
-本教程只适用于使用 128 KiB 擦除块、2 KiB 页的 NAND。若设备使用 256 KiB 擦除块、4 KiB 页，或无法确认 NAND 规格，请先停止，不要写入 Chainloader。
-
-以本机的串口启动日志或对应 NAND 芯片的数据手册核对规格；仅凭 W1700K 型号不能确认。
-
+- 刷写前确认设备符合 [Installer 硬件要求](installer/README.md#硬件要求)
 - Windows 电脑、网线、3.3V USB-TTL
 - [PuTTY 中文版](https://github.com/larryli/putty)：串口终端
 - [Tftpd64 官方下载](https://github.com/PJO2/tftpd64/releases/)：TFTP 服务
@@ -120,7 +117,7 @@ Chainloader 菜单出现后，默认只有约 3 秒；立即用方向键选中�
 Boot installer via TFTP.
 ```
 
-错过倒计时可能会启动原有系统；重新开机进入 Chainloader 菜单即可，不用重复写入 Chainloader。
+错过倒计时可能会启动原有系统。重启进入 Chainloader 菜单即可，无需重刷。
 
 在 Tftpd64 核对请求名，默认是 `immortalwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-installer.itb`。如仍请求旧名称，把本次下载的 Installer 复制一份并改成请求名，再选一次菜单；不要使用之前下载的文件。
 
@@ -143,7 +140,7 @@ Initialize/reinstall UBI2 on mtd2 and erase its contents? (yes/no)
 
 ## 4. 登录后台
 
-Installer 已装好完整系统，无需再刷升级镜像。
+安装完成后无需再刷升级镜像。
 
 1. 电脑保持连接黄色 1G LAN 口。
 2. 将有线网卡恢复为自动获取 IP 和 DNS。

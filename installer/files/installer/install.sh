@@ -333,9 +333,8 @@ install_write_recovery() {
 }
 
 install_write_openwrt() {
-  ubimkvol /dev/ubi0 -n 4 -s 126976 -N fit
-  ubi_mknod ubi0_4
-
+  # On freshly formatted UBI, nand_upgrade_fit creates the full-size fit
+  # volume after ubootenv, ubootenv2, factory and recovery (IDs 0 through 3).
   # Load OpenWrt upgrade helpers only when needed
   . /lib/functions.sh
   . /lib/upgrade/common.sh

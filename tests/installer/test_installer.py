@@ -143,12 +143,18 @@ if [ "$2" = -s ]; then cat > "$1"; else cp "$2" "$1"; fi
                 self.assertIn("reboot", self.calls)
                 self.assertIn("Sync complete", p.stdout)
                 self.assertIn("ubiformat /dev/mtd2 -y", self.calls)
-                self.assertIn("ubirmvol /dev/ubi0 -N fit", self.calls)
                 self.assertIn("ubiupdatevol /dev/ubi0_4 -s", self.calls)
                 self.assertEqual("ubidetach" in self.calls, scenario in ["attached-empty", "missing-fit"])
                 image = self.root / f"installer/{SYSTEM}-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb"
                 self.assertEqual((self.root / "dev/ubi0_4").read_bytes(), image.read_bytes())
+                self.assertEqual((self.root / "sys/class/ubi/ubi0_4/name").read_text().strip(), "fit")
                 self.assertEqual((self.root / "sys/class/ubi/ubi0_5/name").read_text().strip(), "rootfs_data")
+                # On freshly formatted UBI, native nand_upgrade_fit creates the
+                # actual FIT volume. A temporary create/remove pair is unnecessary.
+                fit_creates = [line for line in self.calls.splitlines()
+                               if line.startswith("ubimkvol ") and "-N fit" in line]
+                self.assertEqual(fit_creates, [f"ubimkvol /dev/ubi0 -N fit -s {image.stat().st_size}"])
+                self.assertNotIn("ubirmvol /dev/ubi0 -N fit", self.calls)
 
     def test_real_helpers_fit_write_failure_stops_before_reboot(self):
         self.real_upgrade_helpers()

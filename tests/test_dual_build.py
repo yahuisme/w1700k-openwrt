@@ -226,6 +226,10 @@ done
                  '  head -c "$length" "$dev" > "$FACTORY_TMP/readback.bin"\n'
                  '  cmp -s "$image" "$FACTORY_TMP/readback.bin" || die "UBI readback mismatch: $dev"\n'
                  '  rm -f "$FACTORY_TMP/readback.bin"\n'),
+                ('  # On freshly formatted UBI, nand_upgrade_fit creates the full-size fit\n'
+                 '  # volume after ubootenv, ubootenv2, factory and recovery (IDs 0 through 3).\n',
+                 '  ubimkvol /dev/ubi0 -n 4 -s 126976 -N fit\n'
+                 '  ubi_mknod ubi0_4\n\n'),
             ):
                 self.assertEqual(installer.count(current), 1)
                 installer = installer.replace(current, historical, 1)

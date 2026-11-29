@@ -11,6 +11,20 @@ sys.path.insert(0, str(Path(__file__).parent / 'installer'))
 
 
 class InstallerFit(unittest.TestCase):
+    def test_outer_installer_must_not_select_a_separate_ramdisk(self):
+        from installer_payload import verify_fit
+        from installer_fit_fixture import make_fit
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / 'image.itb'
+            image.write_bytes(make_fit(tmp, external=False, kind='recovery'))
+            verify_fit(image, kind='installer')
+            for external in (False, True):
+                with self.subTest(external=external):
+                    image.write_bytes(make_fit(tmp, external=external, kind='recovery', ramdisk=True))
+                    verify_fit(image, kind='recovery')
+                    with self.assertRaisesRegex(ValueError, 'FIT.*ramdisk'):
+                        verify_fit(image, kind='installer')
+
     def test_temporary_and_chainloader_fit_roles(self):
         import installer_payload as helper
         import libfdt
@@ -18,7 +32,7 @@ class InstallerFit(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             image = Path(tmp) / 'image.itb'
             data = make_fit(Path(tmp), external=False)
-            image.write_bytes(data)
+            image.write_bytes(make_fit(Path(tmp)))
             helper.verify_fit(image)
             for role in ('chainloader', 'recovery'):
                 with self.subTest(role=role), self.assertRaisesRegex(ValueError, 'FIT.*(configuration|loadables|compression)'):
@@ -58,26 +72,21 @@ class InstallerFit(unittest.TestCase):
         import libfdt
         with tempfile.TemporaryDirectory() as tmp:
             image = Path(tmp) / 'image.itb'
-            data = make_fit(Path(tmp), external=False)
-            for role, declaration in (('sysupgrade', 'gzip'), ('recovery', 'lzma'), ('chainloader', 'lzma')):
+            for role, declaration in (('sysupgrade', 'gzip'), ('recovery', 'lzma'),
+                                      ('installer', 'lzma'), ('chainloader', 'lzma')):
                 with self.subTest(role=role):
-                    tree = libfdt.Fdt(data)
-                    tree.resize(len(data) + 1024)
-                    if role != 'sysupgrade':
-                        tree.delprop(tree.path_offset('/configurations/config-1'), 'loadables')
-                        tree.del_node(tree.path_offset('/images/rootfs-1'))
-                    if role == 'chainloader':
-                        tree.setprop_str(tree.path_offset('/configurations'), 'default', 'conf-uboot')
-                        tree.set_name(tree.path_offset('/configurations/config-1'), 'conf-uboot')
-                    tree.setprop_str(tree.path_offset('/images/kernel-1'), 'compression', declaration)
-                    image.write_bytes(tree.as_bytearray())
+                    raw = make_fit(tmp, kind=role, external=role == 'sysupgrade')
+                    tree = libfdt.Fdt(raw)
+                    self.assertEqual(bytes(tree.getprop(tree.path_offset('/images/kernel-1'), 'compression')),
+                                     declaration.encode() + b'\0')
+                    image.write_bytes(raw)
                     verify_fit(image, kind=role)
-                    tree.setprop_str(tree.path_offset('/images/kernel-1'), 'compression', 'none')
-                    image.write_bytes(tree.as_bytearray())
+                    # Switch the declaration without shifting external components.
+                    image.write_bytes(raw.replace(declaration.encode() + b'\0', b'none\0', 1))
                     with self.assertRaisesRegex(ValueError, 'FIT.*compression'):
                         verify_fit(image, kind=role)
-                    tree.delprop(tree.path_offset('/images/kernel-1'), 'compression')
-                    image.write_bytes(tree.as_bytearray())
+                    # Use an identically-sized property name, leaving the tree layout intact.
+                    image.write_bytes(raw.replace(b'compression\0', b'comp-missed\0'))
                     with self.assertRaisesRegex(ValueError, 'FIT.*compression'):
                         verify_fit(image, kind=role)
 

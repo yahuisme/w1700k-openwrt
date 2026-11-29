@@ -18,9 +18,9 @@
 | `tree/target/linux/airoha/patches-6.18/925-*` | 写完命令字段后再通知 NPU | 仅回移 [OpenWrt #26812 第一提交](https://github.com/openwrt/openwrt/pull/26812/commits/49661833555b360e024950cf0a1466f0cd027cd5)，不增加重试或修改超时 |
 | `patches/004-*` | 原生 `609-02` reset 的两处分支初始化 | 适配 [OpenWrt #26755](https://github.com/openwrt/openwrt/pull/26755) head `10715e0cecff464a3a5b6fd26bac971bf792ebc5`；仅将两处 `val |=` 改为 `val =`，不改 reset 策略 |
 | `patches/005-*` | EIP93 原生软件包依赖 CBC provider | 适配 [OpenWrt #26863](https://github.com/openwrt/openwrt/pull/26863) head `a6f51b8ce24e12275bf578a98df4685c0fb2862e`；仅加 `+kmod-crypto-cbc`，不在 OpenWrt 自动选择 EIP93 |
-| `patches/610-*` | CN/US 功率与频段定制 | 包含 [A] 的 US 高频段及 6 GHz 设置；迁移时对照固定源码，两版补丁处理后的 `db.txt` 一致 |
+| `patches/610-*` | CN/US 功率与频段定制，也调整部分频段的 DFS、室内使用和 `NO-IR` 标记 | 包含 [A] 的 US 高频段及 6 GHz 设置；两版补丁处理后的 `db.txt` 一致，不代表当地法规许可或实测输出 |
 | `tree/package/network/utils/iwinfo/patches/998-*` | 按目标 radio 选择接口与创建临时扫描接口 | 本项目扩展官方 multi-radio 实现，使用 UCI radio 索引及原生接口 radio mask |
-| `tree/package/network/utils/iwinfo/patches/999-*` | 按当前频率展示功率列表 | [A]/[B]，作者 Yanghan Ye |
+| `tree/package/network/utils/iwinfo/patches/999-*` | 按当前频率展示功率列表；频率未知时不回退到其他频段 | [A]/[B]，作者 Yanghan Ye，本项目移除不可靠的回退 |
 | `tree/package/system/procd/patches/001-*` | watchdog 超时协商后约束喂狗周期 | 本项目修复；沿用官方 ioctl 路径，仅修改 setter 及 last-confirmed 状态 |
 | `patches/920-*` | 非 MLO AP 按 BSS 设置功率 | 本项目实现，适用范围见下文 |
 | `patches/921-*` | 小数 dBm 截断为整数后转换成 `iw` 接受的 mBm 参数 | 原样回移 [cf4cc7b](https://github.com/openwrt/openwrt/commit/cf4cc7b5492a1b4e8b3df9a3377cebfb1e80d1f3)，先于 `920` 应用，保留固定零和自动功率的区别 |
@@ -47,7 +47,7 @@
 - `110`：复制到 ttyd 软件包补丁目录，在官方日志补丁后应用。
   本地回移标作 `1.7.7-r2`，以便 APK 区分原版 `r1`。上游修订变化时，需分别核对两套 feed 是否已吸收修复，并验证 APK 版本顺序。
 - `tree/`：按源码目录结构复制，由内核与软件包构建流程应用。
-- ImmortalWrt 单独替换官方 firewall4 FullCone 补丁：只有 IPv4 或 IPv6 启用 FullCone 才探测，探测失败时两者均回退至普通 masquerade；不改 UCI 设置或默认值。
+- ImmortalWrt 单独替换官方 firewall4 FullCone 补丁：仅有相关设置时才探测；探测失败或区域配置了源/目的地址限制时使用普通 masquerade，保留原生自动 helper 规则，不改 UCI 设置或默认值。
 
 ## 多射频扫描
 

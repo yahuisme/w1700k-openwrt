@@ -15,6 +15,12 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'user/default/files/etc/uci-defaults/99-w1700k-defaults'
+SYNC_STUB = '#!/bin/sh\nprintf "sync\\n" >> /journal-order\n'
+RECORD_JOURNAL_RENAME = '''case "$*" in
+    '-T /etc/.w1700k-'*'-retry') printf 'journal\\n' >> /journal-order;;
+    *' /tmp/.uci'|*' /tmp/.uci/aurora') printf 'live\\n' >> /journal-order;;
+esac
+'''
 CALLER = '''uci_apply_defaults() {
  . /lib/functions/system.sh
  cd /etc/uci-defaults || return 0
@@ -33,7 +39,8 @@ CALLER = '''uci_apply_defaults() {
 
 class DefaultsCleanup(unittest.TestCase):
     def run_boot(self, bands=('2g', '5g', '6g'), fault='', marker=None, anonymous=False,
-                 reapply=False, operator_reboot=False, restore_radios=False, extra_band=None):
+                 reapply=False, operator_reboot=False, restore_radios=False, extra_band=None,
+                 edit_failed_package=False, interrupt_retirement=False):
         self.assertEqual(os.geteuid(), 0, 'isolated chroot requires root')
         uci = os.environ.get('DEFAULTS_UCI') or shutil.which('uci')
         self.assertTrue(uci, 'source /opt/test-tools/env.sh (native UCI required)')
@@ -53,10 +60,10 @@ class DefaultsCleanup(unittest.TestCase):
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(token, dest)
             for applet in ('sh', 'ash', 'ls', 'basename', 'sync', 'rm', 'sed', 'mktemp',
-                           'mkdir', 'cp', 'mv', 'cat', 'chmod'):
+                           'mkdir', 'cp', 'mv', 'cat', 'chmod', 'sha256sum'):
                 (root / 'bin' / applet).symlink_to('busybox')
             (root / 'bin/sync').unlink()
-            (root / 'bin/sync').write_text('#!/bin/sh\nexit 0\n')
+            (root / 'bin/sync').write_text(SYNC_STUB)
             (root / 'bin/sync').chmod(0o755)
             (root / 'dev/null').touch()
             (root / 'lib/functions/system.sh').touch()
@@ -75,6 +82,12 @@ case "$op" in
 esac
 case "$FAULT:$op:$key" in
  show:show:wireless|read:get:wireless.radio5.band|ipaddr:add_list:network.lan.ipaddr=*|ssid:set:wireless.wifinet2g.ssid=*) return 1;;
+ commit-network:commit:network) return 1;;
+ commit-network:commit:)
+  for file in /tmp/.uci/*; do
+   [ "${file##*/}" = network ] || /sbin/uci-real commit "${file##*/}"
+  done
+  exit 0;;
 esac
 return 0
 }
@@ -92,7 +105,7 @@ exec /sbin/uci-real "$@"
  ifaces:*wifi-iface*) echo "$FAULT" >> /fault-events; exit 1;;
 esac
 ''',
-                    'mv': '''case "$FAULT:$1" in
+                    'mv': RECORD_JOURNAL_RENAME + '''case "$FAULT:$1" in
  signal-before-publish-*:*/next)
   echo "$FAULT" >> /fault-events
   kill -"${FAULT##*-}" "$PPID"
@@ -148,6 +161,15 @@ esac
             if os.environ.get('DEFAULTS_BOOT_SOURCE'):
                 source = Path(os.environ['DEFAULTS_BOOT_SOURCE']).read_text()
                 caller = source[source.index('uci_apply_defaults() {'):source.index('\nboot() {')]
+            caller = '''rm() {
+    if [ "$INTERRUPT_RETIREMENT" = 1 ]; then
+        case "$*" in
+            '-f /etc/uci-defaults/99-w1700k-defaults'|'-f 99-w1700k-defaults') return 1;;
+        esac
+    fi
+    command rm "$@"
+}
+''' + caller
             (root / 'boot-caller').write_text(caller + '\nuci_apply_defaults\n')
             env = dict(os.environ, PATH='/sbin:/bin', FAULT=fault)
             def sh(code):
@@ -157,6 +179,9 @@ esac
             wireless_before = (root / 'etc/config/wireless').read_bytes()
             (root / 'calls').write_text('')
             result = sh('. /boot-caller')
+            if not fault and not marker:
+                self.assertEqual((root / 'journal-order').read_text().splitlines()[:4],
+                                 ['sync', 'journal', 'sync', 'live'])
             fault_events = (root / 'fault-events').read_text().splitlines() if (root / 'fault-events').exists() else []
             if fault.startswith(('signal-before-publish-', 'signal-after-publish-')) or fault == 'nonzero-after-publish':
                 self.assertEqual(fault_events, [fault], 'the actual rename boundary must be reached')
@@ -172,6 +197,43 @@ esac
                        for p in leftovers if (p / 'previous/system').is_file()}
             pending = sh('uci changes').stdout
             operator_after = None
+            if fault == 'commit-network':
+                self.assertTrue(retained, calls)
+                self.assertIn('commit network', calls)
+                self.assertIn('commit wireless', calls, 'later commits must still be attempted')
+                self.assertEqual(sorted(p.name for p in (root / 'etc/.w1700k-defaults-retry').glob('*.sha256')),
+                                 ['network.sha256'])
+                self.assertIn('network', result.stderr)
+                self.assertIn("option ipaddr '192.168.99.1'", (root / 'etc/config/network').read_text())
+                self.assertIn("option hostname 'W1700K'", (root / 'etc/config/system').read_text())
+                shutil.rmtree(root / 'tmp/.uci')
+                (root / 'tmp/.uci').mkdir()
+                self.assertEqual(sh("uci set wireless.wifinet2g.key='operator-password' && uci commit wireless && "
+                                    "uci set system.main.hostname='operator-hostname' && uci commit system").returncode, 0)
+                env['FAULT'] = ''
+                preserved = ['system', 'wireless']
+                if edit_failed_package:
+                    self.assertEqual(sh("uci set network.lan.ipaddr='192.0.2.1' && uci commit network").returncode, 0)
+                    preserved.append('network')
+                saved = {name: (root / 'etc/config' / name).read_bytes() for name in preserved}
+                (root / 'calls').write_text('')
+                env['INTERRUPT_RETIREMENT'] = str(int(interrupt_retirement))
+                again = sh('. /boot-caller')
+                if interrupt_retirement:
+                    self.assertTrue(script.exists())
+                    self.assertTrue((root / 'etc/.w1700k-defaults-retry').is_dir())
+                    env['INTERRUPT_RETIREMENT'] = '0'
+                    again = sh('. /boot-caller')
+                self.assertEqual(again.returncode, 0, again.stderr)
+                if not edit_failed_package:
+                    self.assertIn("list ipaddr '192.168.8.1/24'", (root / 'etc/config/network').read_text())
+                for name, data in saved.items():
+                    self.assertEqual((root / 'etc/config' / name).read_bytes(), data)
+                retry = [] if edit_failed_package else ['-p /etc/.w1700k-defaults-retry/delta commit network']
+                self.assertEqual((root / 'calls').read_text().splitlines(),
+                                 retry + ['commit'] * (2 if interrupt_retirement else 1))
+                self.assertFalse((root / 'etc/.w1700k-defaults-retry').exists())
+                self.assertFalse(script.exists())
             if restore_radios or extra_band or fault == 'ifaces':
                 self.assertEqual((root / 'etc/config/wireless').read_bytes(), wireless_before)
             if operator_reboot:
@@ -242,6 +304,14 @@ esac
                 self.assertTrue(retained, (result.stderr, calls))
                 self.assertEqual(after, before, calls)
                 self.assertEqual(pending, '')
+
+    def test_failed_package_commit_retains_defaults_for_retry(self):
+        for edited in (False, True):
+            with self.subTest(edited=edited):
+                self.run_boot(fault='commit-network', edit_failed_package=edited)
+
+    def test_interrupted_retirement_does_not_regenerate_defaults(self):
+        self.run_boot(fault='commit-network', edit_failed_package=True, interrupt_retirement=True)
 
     def test_signal_after_publish_is_success_and_preserves_operator_changes(self):
         for signal in ('TERM', 'INT', 'HUP'):

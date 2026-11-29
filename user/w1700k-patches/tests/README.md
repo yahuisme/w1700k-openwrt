@@ -34,11 +34,11 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s user/w1700k-patches/te
 
 `914` 另检查 RRO 拒绝数据与 skb 分配失败的缓冲区回收。测试应用实际补丁并检查源码契约，不编译或执行内核 C，不代替固件构建和实机验收。
 
-两系统完整 mt76 源码应用顺序为各自官方前置补丁、`911`、`913`、`914`、`915`、`916`、`917`。在 mt76 `0936617dc529ff9da0385221d3fa6de732231177` 上逐个实际应用，要求 `--fuzz=0 --no-backup-if-mismatch`、无 reject/backup；合法行偏移不是依赖。删掉 `912` 后 `913` 原有 `next:` 上下文仍匹配，无需刷新。
+两系统完整 mt76 源码应用顺序为各自官方前置补丁、`911`、`913`、`914`、`915`、`916`、`917`、`918`、`919`。在 mt76 `0936617dc529ff9da0385221d3fa6de732231177` 上逐个实际应用，要求 `--fuzz=0 --no-backup-if-mismatch`、无 reject/backup；合法行偏移不是依赖。删掉 `912` 后 `913` 原有 `next:` 上下文仍匹配，无需刷新。
 
 ## 原生缺陷回移回归
 
-共享 payload 共 20 个 patch，ImmortalWrt 另有一个 fw4 refresh。新增 `004` / `005` 位于 buildroot 层，`915` / `916` / `917` 位于 mt76 原生 package patch 层。正式回归在仓库根目录 `tests/test_native_fixes.py`，精确源码、官方 commit patch 和 SHA256 保存在 `tests/fixtures/w1700k-native-fixes/`，不依赖 scratch 生效。
+共享 payload 共 24 个 patch，ImmortalWrt 另有一个 firewall4 补丁。`004` / `005` 位于 buildroot 层，`915` 至 `919` 位于 mt76 原生 package patch 层。正式回归在仓库根目录 `tests/test_native_fixes.py`，精确源码、官方 commit patch 和 SHA256 保存在 `tests/fixtures/w1700k-native-fixes/`，不依赖 scratch 生效。
 
 从 fresh 仓库运行（ImmortalWrt 先在 fresh disposable copy 执行 `scripts/select_distribution.py immortalwrt`）：
 
@@ -59,7 +59,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 user/w1700k-patches/tests/test_iwinfo_scan.py 
 LUCI_CHANNEL_SOURCE=/path/to/luci/modules/luci-mod-status PYTHONDONTWRITEBYTECODE=1 python3 user/w1700k-patches/tests/test_channel_analysis.py -v
 ```
 
-后端夹具固定 iwinfo `66bdd1a` 与两系统相同的官方 `100-multi_radio.patch`，验证完整补丁链和源码契约，不编译或执行 C。
+后端夹具固定 iwinfo `66bdd1a` 与两系统相同的官方 `100-multi_radio.patch`，验证完整补丁链和源码契约，不编译或执行 C。`999` 只接受确切频率；读不到时不拿其他频段的上限填充功率列表。
 
 前端默认使用 `fixtures/scan-rpc` 的校验和固定完整 LuCI 视图；`LUCI_CHANNEL_SOURCE` 可指定两系统或 pinned CI 的同一精确视图。真实 `network.js` 的 `WifiDevice.getScanList()`、完整 `rpc.js` 及 `luci.js` 内 Class/Headers/Response/Request（包括 batching/flush）直接执行，仅注入 UCI/设备枚举、最小 DOM、XHR transport 与帧边界。固定版本及 Git blob/SHA256 见 `manifest.json`；两系统与 pinned CI 的 network/rpc/视图相同，Request 执行片段也相同。
 

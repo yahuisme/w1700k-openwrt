@@ -1,4 +1,5 @@
 # Unified-diff context prefixes and immutable reference bytes are intentional.
+user/immortalwrt/firewall4-fullcone.patch whitespace=-blank-at-eol,-space-before-tab
 user/w1700k-patches/patches/110-run-libuv-loop.patch text eol=lf whitespace=-blank-at-eol
 user/w1700k-patches/patches/002-w1700k-cpufreq-resources.patch whitespace=-space-before-tab
 user/w1700k-patches/patches/003-airoha-fan-init.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab

@@ -352,7 +352,7 @@ class NativeFixes(unittest.TestCase):
 
     def test_source_drift_absorption_and_conflicts_stop_before_copy(self):
         for distro in (json.loads((ROOT / 'user/default/build.json').read_text())['system'],):
-            for fault in ('version', 'mirror', 'native-patch', 'reset-absorbed', 'cbc-absorbed',
+            for fault in ('version', 'mirror', 'native-patch', 'series', 'series-link', 'reset-absorbed', 'cbc-absorbed',
                           'collision', 'symlink', 'mailbox-drift', 'mailbox-collision',
                           'mailbox-symlink', 'patch-reject-reset', 'patch-reject-cbc'):
                 with self.subTest(distro=distro, fault=fault), tempfile.TemporaryDirectory() as tmp:
@@ -366,6 +366,12 @@ class NativeFixes(unittest.TestCase):
                         target.write_text(target.read_text().replace('3a3844097e66021f21f0ec8508cb740ef6536a2243f74c47fd5a898edb26839f', '0' * 64))
                     if fault == 'native-patch':
                         next((work / MT76 / 'patches').glob('*.patch')).write_text('unexpected\n')
+                    if fault in ('series', 'series-link'):
+                        series = work / MT76 / 'patches/series'
+                        if fault == 'series':
+                            series.touch()
+                        else:
+                            series.symlink_to('missing')
                     if fault == 'reset-absorbed':
                         p = work / RESET
                         p.write_text(p.read_text().replace('val |= assert ?', 'val = assert ?'))
@@ -402,6 +408,7 @@ class NativeFixes(unittest.TestCase):
                                       'conflicting Airoha NPU backport' if fault.startswith('mailbox-') else
                                       'unreviewed mt76 source' if fault in ('version', 'mirror') else
                                       'unreviewed mt76 native patches' if fault == 'native-patch' else
+                                      'unreviewed mt76 patch series' if fault.startswith('series') else
                                       'unreviewed Airoha reset/EIP93 source')
                         self.assertIn('ERROR: ' + diagnostic, result.stderr)
                     after = {str(p.relative_to(work)): p.read_bytes() for p in work.rglob('*') if p.is_file()}

@@ -114,6 +114,20 @@ class InstallerBuild(unittest.TestCase):
             original_copy = shutil.copytree
             real_rename, real_write = Path.rename, Path.write_bytes
             injected = []
+            output = prefix + 'initramfs-installer.itb'
+            real_write_text, real_replace = Path.write_text, Path.replace
+
+            def write_text(path, data, *args, **kwargs):
+                if fail == 'output-proof-interrupt' and path.name == 'installer.json':
+                    real_write_text(path, '{', *args, **kwargs)
+                    raise KeyboardInterrupt('injected output proof interruption')
+                return real_write_text(path, data, *args, **kwargs)
+
+            def replace(path, target):
+                result = real_replace(path, target)
+                if fail == 'output-rename-interrupt' and target == directory / output:
+                    raise KeyboardInterrupt('injected output rename interruption')
+                return result
 
             def rename(path, target):
                 if path == source / "files":
@@ -235,6 +249,8 @@ class InstallerBuild(unittest.TestCase):
                  patch.object(helper, 'print', create=True) as printed, \
                  patch.object(helper, 'verify_embedded') as embedded_check, \
                  patch.object(Path, 'rename', rename), \
+                 patch.object(Path, 'replace', replace), \
+                 patch.object(Path, 'write_text', write_text), \
                  patch.object(Path, 'write_bytes', write), \
                  patch.object(helper.shutil, 'copytree', side_effect=restore_copy), \
                  patch.object(helper.subprocess, 'check_output', return_value=SOURCE_COMMIT + '\n') as source_check, \
@@ -250,6 +266,8 @@ class InstallerBuild(unittest.TestCase):
                     'rename-before': (OSError, 'rename failure'),
                     'rename-error': (OSError, 'rename failure'),
                     'rename-interrupt': (KeyboardInterrupt, 'rename failure'),
+                    'output-proof-interrupt': (KeyboardInterrupt, 'output proof interruption'),
+                    'output-rename-interrupt': (KeyboardInterrupt, 'output rename interruption'),
                     'fit-corrupt': (ValueError, 'FIT mismatch'),
                     'metadata-corrupt': (ValueError, 'metadata mismatch'),
                     'inner-build-failure': (subprocess.CalledProcessError, None),
@@ -276,7 +294,20 @@ class InstallerBuild(unittest.TestCase):
                         self.assertIn('package/Makefile', str(caught.exception))
                     if fail == 'multi-restore-failure':
                         self.assertIn('include/rootfs.mk', str(caught.exception))
-                else:
+                if fail and fail.startswith('output-'):
+                    self.assertEqual(tree_bytes(directory), original)
+                    self.assertEqual(tree_bytes(source / 'files'), formal_overlay)
+                    self.assertEqual(len(calls), 6)
+                    # A process that could not clean up can leave only the image.
+                    (directory / output).write_bytes(b'uncommitted outer image')
+                    calls.clear()
+                    seed_sets.clear()
+                    frozen.clear()
+                    fit_check.reset_mock()
+                    embedded_check.reset_mock()
+                    source_check.reset_mock()
+                    fail = None
+                if not fail:
                     helper.build(source, installer, profile)
                     source_check.assert_called_once_with(['git', '-C', str(source), 'rev-parse',
                                                           '--verify', 'HEAD'], text=True)
@@ -284,6 +315,7 @@ class InstallerBuild(unittest.TestCase):
                     self.assertEqual(seed_sets[0], seed_sets[1])
                     metadata_check.assert_called()
                     self.assertGreaterEqual(fit_check.call_count, 4)
+                    self.assertEqual(fit_check.call_args.kwargs['kind'], 'installer')
                     embedded_check.assert_called_once()
                     self.assertEqual(embedded_check.call_args.args[1], frozen,
                                      'all five digests must be frozen before the outer make')
@@ -332,7 +364,6 @@ class InstallerBuild(unittest.TestCase):
                                     for call in printed.call_args_list))
                 return
             expected = dict(original)
-            output = prefix + 'initramfs-installer.itb'
             if not fail:
                 self.assertEqual((directory / output).read_bytes(), OUTER_INSTALLER)
                 proof = json.loads((directory / 'installer.json').read_text())
@@ -381,5 +412,10 @@ class InstallerBuild(unittest.TestCase):
 
     def test_interruptions_before_and_after_overlay_rename_restore_formal_inputs(self):
         for fail in ('rename-before', 'rename-error', 'rename-interrupt'):
+            with self.subTest(fail=fail):
+                self.exercise(fail)
+
+    def test_interrupted_output_publication_leaves_no_partial_pair_and_can_retry(self):
+        for fail in ('output-proof-interrupt', 'output-rename-interrupt'):
             with self.subTest(fail=fail):
                 self.exercise(fail)

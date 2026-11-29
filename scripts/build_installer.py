@@ -88,7 +88,9 @@ def build(source, installer, profile):
     upgrade, recovery, chain = [prefix + suffix + '.itb' for suffix in (
         'squashfs-sysupgrade', 'initramfs-recovery', 'chainload-uboot')]
     output = prefix + 'initramfs-installer.itb'
-    if (directory / output).exists() or (directory / 'installer.json').exists():
+    image_path = directory / output
+    proof_path = directory / 'installer.json'
+    if proof_path.exists() or proof_path.is_symlink() or image_path.is_symlink():
         raise ValueError('Installer output already exists')
     roots = list(source.glob('build_dir/target-*/root-airoha'))
     if len(roots) != 1:
@@ -117,6 +119,8 @@ def build(source, installer, profile):
         subprocess.run([str(source / 'staging_dir/host/bin/fwtool'), '-i', str(metadata),
                         str(directory / upgrade)], check=True)
         verify_metadata(json.loads(metadata.read_text()))
+        # An image with no proof is an interrupted publication, not an input.
+        image_path.unlink(missing_ok=True)
         shutil.copytree(directory, work / 'formal-target', symlinks=True)
         original_config = (source / '.config').read_bytes()
         package_make = source / 'package/Makefile'
@@ -187,7 +191,7 @@ def build(source, installer, profile):
             outer = native(directory, recovery)
             if outer['digest'] == inner['digest']:
                 raise ValueError('Native recovery was not regenerated with installer payload')
-            verify_fit(directory / recovery, kind='recovery')
+            verify_fit(directory / recovery, kind='installer')
             verify_embedded(directory / recovery, frozen)
             shutil.copy2(directory / recovery, work / output)
             proof = dict(version=1, images=[dict(outer, name=output)],
@@ -230,8 +234,20 @@ def build(source, installer, profile):
             if errors:
                 raise OSError('Formal build restoration failed: ' + '; '.join(errors))
             restored = True
-        shutil.copy2(work / output, directory / output)
-        (directory / 'installer.json').write_text(json.dumps(proof, indent=2) + '\n')
+        # Stage on the outputs' filesystem, which may differ from work's.
+        # The proof is the commit marker; never leave a partial proof or
+        # publish it before the complete image is in place.
+        with tempfile.TemporaryDirectory(prefix='.installer-publish-', dir=directory) as publish:
+            staged_image = Path(publish) / output
+            staged_proof = Path(publish) / proof_path.name
+            shutil.copy2(work / output, staged_image)
+            staged_proof.write_text(json.dumps(proof, indent=2) + '\n')
+            try:
+                staged_image.replace(image_path)
+                staged_proof.replace(proof_path)
+            finally:
+                if not proof_path.exists():
+                    image_path.unlink(missing_ok=True)
     finally:
         if restored:
             shutil.rmtree(work)

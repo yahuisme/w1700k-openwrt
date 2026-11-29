@@ -35,8 +35,11 @@ class PayloadTests(unittest.TestCase):
             for kind in ('sysupgrade', 'recovery', 'chainloader'):
                 with tempfile.TemporaryDirectory() as directory:
                     path = Path(directory) / 'duplicate.itb'
-                    tree = libfdt.Fdt(self.inline)
-                    tree.resize(len(self.inline) + 1024)
+                    # mkimage already pads the external FIT tree; don't shift
+                    # its external data by resizing it to add a test node.
+                    tree = libfdt.Fdt(self.fit if kind == 'sysupgrade' else self.inline)
+                    if kind != 'sysupgrade':
+                        tree.resize(len(self.inline) + 1024)
                     config = 'config-1'
                     if kind != 'sysupgrade':
                         tree.delprop(tree.path_offset('/configurations/config-1'), 'loadables')
@@ -89,12 +92,22 @@ class PayloadTests(unittest.TestCase):
 
             with patch.object(payload.libfdt, 'Fdt', RunnerFdt):
                 self.check_fit(self.fit)
-                self.check_fit(self.inline)
 
     def test_supported_fit_storage_formats(self):
-            for options in [{}, {'external': False}, {'position': 4096}]:
+            for options in [{}, {'position': 4096}]:
                 with self.subTest(options=options), tempfile.TemporaryDirectory() as directory:
                     self.check_fit(make_fit(Path(directory), **options))
+
+    def test_fitblk_requires_external_filesystem_with_aligned_start_and_size(self):
+            for options, diagnostic in [({'external': False}, 'external'),
+                                        ({'alignment': 4}, 'alignment'),
+                                        ({'alignment': 4, 'position': 4096}, 'alignment'),
+                                        ({'rootfs_size': 4095}, 'alignment')]:
+                with self.subTest(options=options), tempfile.TemporaryDirectory() as directory:
+                    data = make_fit(Path(directory), **options)
+                    self.assertEqual(libfdt.fdt_check_full(bytearray(data), len(data)), 0)
+                    with self.assertRaisesRegex(ValueError, 'FIT.*filesystem.*' + diagnostic):
+                        self.check_fit(data)
 
     def mutate_fit(self, change):
             tree = libfdt.Fdt(self.inline)
@@ -289,8 +302,10 @@ class PayloadTests(unittest.TestCase):
                             node = tree.path_offset('/images/' + image + '/' + name)
                             value = bytearray(tree.getprop(node, 'value')); value[0] ^= 1
                             tree.setprop(node, 'value', bytes(value))
+                        tree = libfdt.Fdt(self.fit)
+                        change(tree)
                         with self.assertRaisesRegex(ValueError, 'hash'):
-                            self.check_fit(self.mutate_fit(change))
+                            self.check_fit(tree.as_bytearray())
 
     def test_unreferenced_images_and_nondefault_configurations_are_checked(self):
             def extra_image(tree):

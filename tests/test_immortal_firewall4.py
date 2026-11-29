@@ -42,6 +42,26 @@ class ImmortalFirewall4(unittest.TestCase):
             shutil.copytree(os.environ['FIREWALL4_SOURCE'], tree)
             destination = tree / PATCH
             destination.parent.mkdir(parents=True)
+            recipe = destination.parent.parent / 'Makefile'
+            native = Path(os.environ['FIREWALL4_NATIVE_PATCH']).read_bytes()
+            recipe_text = Path(os.environ['FIREWALL4_NATIVE_RECIPE']).read_text()
+            replacement = root / 'user/immortalwrt/firewall4-fullcone.patch'
+            local = replacement.read_bytes()
+            for fault in ('empty', 'recipe', 'native'):
+                with self.subTest(fault=fault):
+                    replacement.write_bytes(b'' if fault == 'empty' else local)
+                    recipe.write_text(recipe_text.replace('3722eadc', '00000000') if fault == 'recipe' else recipe_text)
+                    original = native + b'\n' if fault == 'native' else native
+                    destination.write_bytes(original)
+                    result = subprocess.run(['bash', '-ec', refresh], cwd=tree,
+                                            env=dict(os.environ, DK_USER=str(root / 'user')),
+                                            capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('FullCone refresh', result.stderr)
+                    self.assertEqual(destination.read_bytes(), original)
+            replacement.write_bytes(local)
+            recipe.write_text(recipe_text)
+            destination.write_bytes(native)
             result = subprocess.run(['bash', '-ec', refresh], cwd=tree,
                                     env=dict(os.environ, DK_USER=str(root / 'user')),
                                     capture_output=True, text=True)
@@ -115,6 +135,48 @@ for (let flags in [["0", "0"], ["1", "0"], ["0", "1"], ["1", "1"]]) {
             result = subprocess.run(['ucode', '-D', f'FW4={fw4}', '-e', harness],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+    @unittest.skipUnless(os.environ.get('FIREWALL4_SOURCE'), 'requires exact firewall4 source')
+    def test_restricted_zones_use_masquerade_and_keep_native_helpers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / 'firewall4'
+            shutil.copytree(os.environ['FIREWALL4_SOURCE'], tree)
+            subprocess.run(['patch', '-p1', '--fuzz=0', '--batch', '--no-backup-if-mismatch',
+                            '-i', str(ROOT / 'user/immortalwrt/firewall4-fullcone.patch')], cwd=tree, check=True)
+            templates = tree / 'root/usr/share/firewall4/templates'
+            text = (templates / 'ruleset.uc').read_text()
+            start = text.rindex('{% for (let zone in fw4.zones()): %}', 0, text.index('chain dstnat_{{'))
+            end = text.index('\n{% endfor %}', text.index("'chain-append', `srcnat_${zone.name}`", start))
+            (templates / 'test-nat.uc').write_text(text[start:end] + '\n{% endfor %}\n')
+            runner = templates / 'test-driver.uc'
+            runner.write_text(r'''
+global.require = function(name) { return {}; };
+global.system = function() { return 0; };
+let fw4 = loadfile(FW4)();
+fw4.cursor = { get_all: function() { return {}; } };
+fw4.state = { zones: [], networks: {}, helpers: [{ name: 'ftp', available: true, proto: ['tcp'], port: { min: 21, max: 21 } }] };
+fw4.parse_defaults({ fullcone: '1', fullcone6: '1' });
+let make_zone = function(name, options) {
+    fw4.parse_zone({ '.name': name, name, device: ['eth0'], ...options });
+    return fw4.state.zones[-1];
+};
+let plain = make_zone('plain', { masq: '1', masq6: '1' });
+let source = make_zone('source', { masq: '1', masq_src: ['192.0.2.0/24'] });
+let dest = make_zone('dest', { masq6: '1', masq_dest: ['!2001:db8::/32'] });
+let helper = make_zone('helper', {});
+assert(plain.dflags.dnat && source.dflags.snat && !source.dflags.dnat);
+assert(dest.dflags.snat && !dest.dflags.dnat);
+assert(helper.dflags.helper, 'global FullCone must not suppress native helper selection');
+fw4.includes = function() {};
+print(render('test-nat.uc', { fw4 }));
+''')
+            result = subprocess.run(['ucode', '-D', f'FW4={tree / "root/usr/share/ucode/fw4.uc"}', str(runner)],
+                                    cwd=templates, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.count(' fullcone comment'), 4, result.stdout)
+            self.assertRegex(result.stdout, r'ip saddr[^\n]*192\.0\.2\.0/24[^\n]*masquerade')
+            self.assertRegex(result.stdout, r'ip6 daddr[^\n]*2001:db8::/32[^\n]*masquerade')
 
 
 if __name__ == '__main__':

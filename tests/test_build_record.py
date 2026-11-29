@@ -203,5 +203,7 @@ elif args[0] == 'api' and '/releases/tags/'""")
                 calls = [json.loads(line) for line in (base / 'calls').read_text().splitlines()]
                 self.assertEqual(sum(c[:2] == ['release', 'create'] for c in calls), 1)
                 self.assertTrue(any(c[0] == 'api' and '/releases/tags/' in c[1] for c in calls))
-                self.assertCountEqual([c[2] for c in calls if c[:2] == ['release', 'delete']],
-                                      [PREVIOUS, OLD] if good else [])
+                deletes = [c for c in calls if c[:2] == ['release', 'delete'] or c[0] == 'api' and 'DELETE' in c]
+                expected = [['api', '--method', 'DELETE', f'repos/fixture/repo/releases/{old_id}']
+                            for old_id in (2, 1)] if good else []
+                self.assertCountEqual(deletes, expected)

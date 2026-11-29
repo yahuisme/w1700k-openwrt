@@ -17,28 +17,55 @@ OLD = PREFIX + 'r999999-26.01.01_08.00.00'
 PREVIOUS = PREFIX + 'r7-26.01.02_08.00.00'
 NEWER = PREFIX + 'r9-26.01.04_08.00.00'
 API = ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']
+MAIN = ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha']
+RELEASES = 'repos/fixture/repo/releases/'
 GH = '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
+fault = os.environ['FAULT']
+release_path = 'repos/fixture/repo/releases/'
 with Path('calls').open('a') as f:
     f.write(json.dumps(args) + '\\n')
 if args == ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha']:
-    print('b' * 40 if Path('listed').exists() and os.environ['FAULT'] == 'advance-after-list' else os.environ['GITHUB_SHA'])
+    if Path('old-read').exists() and fault == 'main-error-after-read':
+        sys.exit(19)
+    stale = ((Path('listed').exists() and fault == 'advance-after-list')
+             or (Path('old-read').exists() and fault == 'advance-after-read'))
+    print('b' * 40 if stale else os.environ['GITHUB_SHA'])
 elif args == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']:
     Path('listed').touch()
     print(Path('pages.json').read_text())
-    sys.exit(19 if os.environ['FAULT'] == 'list' else 0)
+    sys.exit(19 if fault == 'list' else 0)
 
 elif args[0] == 'api' and '/releases/tags/' in args[1]:
 ''' + READBACK + '''
 elif args[0] == 'api' and '/git/ref/tags/' in args[1]:
     print(json.dumps(dict(object=dict(type='commit',sha=os.environ['GITHUB_SHA']))))
 elif args[:2] == ['release', 'create']:
-    sys.exit(17 if os.environ['FAULT'] == 'create' else 0)
-elif args[:2] == ['release', 'delete']:
-    assert len(args) == 5 and args[3:] == ['--cleanup-tag', '-y']
-    sys.exit(23 if os.environ['FAULT'] == 'delete' else 0)
+    sys.exit(17 if fault == 'create' else 0)
+elif (len(args) == 2 and args[0] == 'api' and args[1].startswith(release_path)
+      and args[1][len(release_path):].isdigit()):
+    old_id = int(args[1][len(release_path):])
+    rows = [row for page in json.loads(Path('pages.json').read_text()) for row in page]
+    row = next(row for row in rows if row['id'] == old_id)
+    Path('old-read').touch()
+    if old_id == 1:
+        if fault in ('replaced-before-read', 'replaced-after-read'):
+            Path('replacement.json').write_text(json.dumps(dict(row, id=2001)))
+            if fault == 'replaced-before-read':
+                sys.exit(44)  # The old ID is gone although the tag still has a Release.
+        changes = {'wrong-id': {'id': 2001}, 'string-id': {'id': '1'}, 'bool-id': {'id': True},
+                   'wrong-tag': {'tag_name': 'another-tag'}, 'republished': {'published_at': '2026-01-02T00:00:00Z'},
+                   'draft': {'draft': True}, 'prerelease': {'prerelease': True}, 'null-draft': {'draft': None}}
+        row.update(changes.get(fault, {}))
+        if fault == 'malformed-old':
+            print('{'); sys.exit(0)
+    print(json.dumps(row))
+elif len(args) == 4 and args[:3] == ['api', '--method', 'DELETE'] and args[3].startswith(release_path):
+    old_id = int(args[3][len(release_path):])
+    if fault == 'delete' or (fault == 'replaced-after-read' and old_id == 1):
+        sys.exit(23)  # No Release remains at the selected ID.
 else:
     sys.exit(99)
 '''
@@ -50,7 +77,7 @@ def release(tag: str, day: int, *, id=None) -> dict:
 
 
 class RetentionTests(unittest.TestCase):
-    def replay(self, pages, expected=(), fault='', success=True):
+    def replay(self, pages, expected=(), fault='', success=True, checked=None):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             (base / 'scripts').symlink_to(ROOT / 'scripts')
@@ -59,7 +86,10 @@ class RetentionTests(unittest.TestCase):
             (base / 'firmware/release-notes.md').write_text('fixture')
             (base / 'firmware' / IMAGE).write_text('not firmware')
             staged_images(base)
-            (base / 'gh').write_text(GH)
+            stub = GH
+            if fault == 'invalid-current-id':
+                stub = stub.replace('dict(id=1000, tag_name=', "dict(id='1000', tag_name=")
+            (base / 'gh').write_text(stub)
             (base / 'gh').chmod(0o755)
             (base / 'pages.json').write_text(pages if isinstance(pages, str) else json.dumps(pages))
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ['PATH'],
@@ -67,12 +97,27 @@ class RetentionTests(unittest.TestCase):
                        SYSTEM=MATRIX['system'])
             self.assertIn('${{ steps.stage.outputs.acceptance }}', BLOCK)
             block = BLOCK.replace('${{ steps.stage.outputs.acceptance }}', acceptance(base))
-            result = subprocess.run(['bash', '-eo', 'pipefail', '-c', block],
+            result = subprocess.run(['bash', '-e', '-c', block],
                                     cwd=base, env=env, capture_output=True, text=True)
             calls = [json.loads(line) for line in (base / 'calls').read_text().splitlines()]
-            self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
-            self.assertCountEqual([c[2] for c in calls if c[:2] == ['release', 'delete']], expected)
-            self.assertEqual(API in calls, fault != 'create')
+            log = result.stdout + result.stderr
+            self.assertEqual(result.returncode == 0, success, log)
+            deletes = [c for c in calls if c[:2] == ['release', 'delete']
+                       or c[0] == 'api' and 'DELETE' in c]
+            self.assertCountEqual(deletes, [['api', '--method', 'DELETE', RELEASES + str(i)] for i in expected], log)
+            reads = [c for c in calls if len(c) == 2 and c[0] == 'api'
+                     and c[1].startswith(RELEASES) and c[1][len(RELEASES):].isdigit()]
+            if checked is not None:
+                self.assertCountEqual(reads, [['api', RELEASES + str(i)] for i in checked], log)
+            for delete in deletes:
+                index = calls.index(delete)
+                self.assertEqual(calls[index-2:index], [['api', delete[3]], MAIN], log)
+            if fault.startswith('replaced-'):
+                replacement = json.loads((base / 'replacement.json').read_text())
+                self.assertEqual(replacement, release(OLD, 1, id=2001))
+                self.assertNotIn(['api', RELEASES + '2001'], calls)
+                self.assertEqual(sum(c[:2] == ['api', RELEASES + 'tags/' + OLD] for c in calls), 0)
+            self.assertEqual(API in calls, fault not in ('create', 'invalid-current-id'))
             create = next(c for c in calls if c[:2] == ['release', 'create'])
             self.assertEqual(create[2], CURRENT)
             expected_images = json.loads((ROOT / 'user/default/build.json').read_text())['images']
@@ -90,24 +135,52 @@ class RetentionTests(unittest.TestCase):
         self.replay([[release(CURRENT, 3)]])
 
     def test_current_plus_one_old_keeps_only_current(self):
-        self.replay([[release(OLD, 1), release(CURRENT, 3)]], [OLD])
+        self.replay([[release(OLD, 1), release(CURRENT, 3)]], [1], checked=[1])
 
     def test_same_tag_replacement_after_asset_verification_keeps_older_releases(self):
-        result = self.replay([[release(OLD, 1), release(CURRENT, 3, id=2000)]])
+        result = self.replay([[release(OLD, 1), release(CURRENT, 3, id=2000)]], checked=[])
         self.assertIn('retaining all releases', result.stdout)
 
+    def test_invalid_current_readback_id_prevents_listing_and_deletion(self):
+        result = self.replay([[release(OLD, 1), release(CURRENT, 3)]], fault='invalid-current-id',
+                             success=False, checked=[])
+        self.assertIn('Unexpected release identity/state', result.stderr)
+
+    def test_old_candidate_replaced_before_read_skips_only_that_id(self):
+        result = self.replay([[release(OLD, 1), release(PREVIOUS, 2), release(CURRENT, 3)]],
+                             [2], fault='replaced-before-read', checked=[1, 2])
+        self.assertIn(f'::warning::Skipping release {OLD} (ID 1)', result.stdout)
+
+    def test_old_candidate_replaced_after_read_never_deletes_replacement(self):
+        result = self.replay([[release(OLD, 1), release(CURRENT, 3)]],
+                             [1], fault='replaced-after-read', checked=[1])
+        self.assertIn(f'::warning::Failed to delete release {OLD} (ID 1)', result.stdout)
+
+    def test_old_candidate_readback_requires_exact_production_identity(self):
+        for fault in ('wrong-id', 'string-id', 'bool-id', 'wrong-tag', 'republished',
+                      'draft', 'prerelease', 'null-draft', 'malformed-old'):
+            with self.subTest(fault=fault):
+                result = self.replay([[release(OLD, 1), release(CURRENT, 3)]], fault=fault, checked=[1])
+                self.assertIn(f'::warning::Skipping release {OLD} (ID 1)', result.stdout)
+
+    def test_main_is_rechecked_after_old_candidate_read(self):
+        for fault in ('advance-after-read', 'main-error-after-read'):
+            with self.subTest(fault=fault):
+                self.replay([[release(OLD, 1), release(CURRENT, 3)]], fault=fault,
+                            success=fault == 'advance-after-read', checked=[1])
+
     def test_older_releases_deleted_regardless_of_revision(self):
-        self.replay([[release(OLD, 1), release(CURRENT, 3), release(PREVIOUS, 2)]], [OLD, PREVIOUS])
+        self.replay([[release(OLD, 1), release(CURRENT, 3), release(PREVIOUS, 2)]], [1, 2])
 
     def test_multiple_pages_keep_protected_series(self):
         others = [release(f'unrelated-{i}', 20, id=i + 100) for i in range(98)]
-        self.replay([others + [release(OLD, 1), release(PREVIOUS, 2)], [release(CURRENT, 3)]], [OLD, PREVIOUS])
+        self.replay([others + [release(OLD, 1), release(PREVIOUS, 2)], [release(CURRENT, 3)]], [1, 2])
 
     def test_other_series_retired_oc_draft_prerelease_protected(self):
-        protected = [release(t, 20, id=i + 100) for i, t in enumerate((
-            'unrelated', 'MX4200-ImmortalWrt-r9-old', 'W1700K-ubi2-oc_old',
-            'W1700K-ubi2_oc-r9-old', 'W1700K-ubi2-OC_old', 'W1700K-ubi2_OC-r9-old',
-            PREFIX[:-1] + '-OC_old', PREFIX[:-1] + '-OC-r9-old',
+        protected = [release(t, 1, id=i + 100) for i, t in enumerate((
+            'unrelated', 'MX4200-ImmortalWrt-r9-old', 'W1700K-ubi2-oc_26.01.01-08.00.00_r1',
+            'W1700K-ubi2_oc-r9-26.01.01_08.00.00', 'W1700K-ubi2-OC_26.01.01-08.00.00_r1', 'W1700K-ubi2_OC-r9-26.01.01_08.00.00',
+            PREFIX[:-1] + '-OC_26.01.01-08.00.00_r1', PREFIX[:-1] + '-OC-r9-26.01.01_08.00.00',
             'W1700K-OC-Immortalwrt_old',
             'W1700K-ImmortalWrt_old' if 'OpenWrt' in PREFIX else 'W1700K-OpenWrt_old',
             'W1700K-ImmortalWrt-r123-current' if MATRIX['system'] == 'openwrt' else 'W1700K-OpenWrt-r123-current',
@@ -120,17 +193,18 @@ class RetentionTests(unittest.TestCase):
         pre = release(PREFIX + 'r15-26.01.01_08.00.00', 1, id=22)
         pre['prerelease'] = True
         self.replay([protected + [draft, pre, release(OLD, 1),
-                                 release(PREVIOUS, 2), release(CURRENT, 3)]], [PREVIOUS, OLD])
+                                 release(PREVIOUS, 2), release(CURRENT, 3)]], [1, 2], checked=[1, 2])
 
     def test_legacy_standard_forms_still_pruned(self):
         tags = [PREFIX[:-1] + '_26.01.01-08.00.00_r1', PREFIX + 'r2-26.01.01-08.00.00']
         if MATRIX['system'] == 'openwrt':
             tags += ['W1700K-ubi2_26.01.01-08.00.00_r1', 'W1700K-ubi2-r1-26.01.01_08.00.00']
-        self.replay([[release(CURRENT, 3)] + [release(tag, 1, id=i + 10) for i, tag in enumerate(tags)]], tags)
+        self.replay([[release(CURRENT, 3)] + [release(tag, 1, id=i + 10) for i, tag in enumerate(tags)]],
+                    range(10, 10 + len(tags)))
 
     def test_preserves_newer_build_or_publication(self):
         self.replay([[release(NEWER, 1, id=10), release(PREVIOUS, 4),
-                      release(CURRENT, 3), release(OLD, 1)]], [OLD])
+                      release(CURRENT, 3), release(OLD, 1)]], [1])
 
     def test_abnormal_inventory_retains_all(self):
         current, old = release(CURRENT, 3), release(OLD, 1)
@@ -167,5 +241,5 @@ class RetentionTests(unittest.TestCase):
 
     def test_deletion_failure_warns_without_failing_publication(self):
         result = self.replay([[release(CURRENT, 4), release(PREVIOUS, 2), release(OLD, 1)]],
-                             [PREVIOUS, OLD], fault='delete')
+                             [2, 1], fault='delete')
         self.assertIn('::warning::Failed to delete release', result.stdout)

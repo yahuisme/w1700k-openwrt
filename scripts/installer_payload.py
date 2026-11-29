@@ -11,10 +11,11 @@ import zlib
 
 import libfdt
 
+FITBLK_PAGE_SIZE = 4096  # W1700K's arm64 kernel page size, not the NAND page size.
 
 def verify_fit(path, *, kind='sysupgrade'):
     """Check all hashes and the references required by this image's role."""
-    if kind not in ('sysupgrade', 'recovery', 'chainloader'):
+    if kind not in ('sysupgrade', 'recovery', 'installer', 'chainloader'):
         raise ValueError('Unsupported FIT role')
     data = bytearray(Path(path).read_bytes())
     if libfdt.fdt_check_full(data, len(data)) != 0:
@@ -44,6 +45,7 @@ def verify_fit(path, *, kind='sysupgrade'):
         if default != expected_default or default not in configs:
             raise ValueError('Invalid FIT default configuration')
         compression = 'gzip' if kind == 'sysupgrade' else 'lzma'
+        filesystems = set()
         for config in configs.values():
             for property_name, expected_type in [('kernel', 'kernel'), ('fdt', 'flat_dt')]:
                 reference = _strings(tree, config, property_name, single=True)[0]
@@ -53,8 +55,8 @@ def verify_fit(path, *, kind='sysupgrade'):
                         image_nodes[reference], 'compression', quiet=(libfdt.NOTFOUND,)) != compression.encode() + b'\0':
                     raise ValueError('Invalid FIT kernel compression: expected ' + compression)
             if tree.getprop(config, 'ramdisk', quiet=(libfdt.NOTFOUND,)) != -libfdt.NOTFOUND:
-                # Native Airoha recovery embeds initramfs into the kernel;
-                # also validate any explicit recovery ramdisk reference.
+                # The outer installer is verified via its built-in archive;
+                # a separate ramdisk must not override any of that rootfs.
                 ramdisk = _strings(tree, config, 'ramdisk', single=True)[0]
                 if (kind != 'recovery' or ramdisk not in image_nodes or
                         _strings(tree, image_nodes[ramdisk], 'type', single=True)[0] != 'ramdisk'):
@@ -63,8 +65,11 @@ def verify_fit(path, *, kind='sysupgrade'):
                 loadables = _strings(tree, config, 'loadables')
                 if any(reference not in image_nodes for reference in loadables):
                     raise ValueError('Invalid FIT loadables reference')
-                if not any(_strings(tree, image_nodes[reference], 'type', single=True)[0] == 'filesystem' for reference in loadables):
+                rootfs = {image_nodes[reference] for reference in loadables
+                          if _strings(tree, image_nodes[reference], 'type', single=True) == ['filesystem']}
+                if not rootfs:
                     raise ValueError('Missing FIT rootfs loadable')
+                filesystems.update(rootfs)
             elif tree.getprop(config, 'loadables', quiet=(libfdt.NOTFOUND,)) != -libfdt.NOTFOUND:
                 raise ValueError('Unexpected FIT loadables for ' + kind)
         for image in image_nodes.values():
@@ -75,6 +80,8 @@ def verify_fit(path, *, kind='sysupgrade'):
             if inline:
                 if position or offset or tree.getprop(image, 'data-size', quiet=(libfdt.NOTFOUND,)) != -libfdt.NOTFOUND:
                     raise ValueError('Ambiguous FIT component data')
+                if image in filesystems:
+                    raise ValueError('FIT filesystem must use external data for fitblk')
                 component = bytes(tree.getprop(image, 'data'))
                 if not component:
                     raise ValueError('Empty FIT component data')
@@ -88,6 +95,12 @@ def verify_fit(path, *, kind='sysupgrade'):
                     start = ((tree.totalsize() + 3) & ~3) + tree.getprop(image, 'data-offset').as_uint32()
                 if size == 0 or start < tree.totalsize() or start + size > payload_end:
                     raise ValueError('Invalid FIT component data range')
+                # U-Boot rounds totalsize to 4 bytes for data-offset, but
+                # fitblk uses the raw totalsize. Require both to see the
+                # same page-aligned filesystem and page-multiple length.
+                if image in filesystems and (start % FITBLK_PAGE_SIZE or size % FITBLK_PAGE_SIZE
+                                             or (offset and tree.totalsize() % 4)):
+                    raise ValueError('Invalid FIT filesystem page alignment for fitblk')
                 component = data[start:start + size]
             hashes = [node for node in _children(tree, image) if tree.get_name(node).startswith('hash')]
             if not hashes:

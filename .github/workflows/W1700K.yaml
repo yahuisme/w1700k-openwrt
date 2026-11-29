@@ -386,12 +386,19 @@ jobs:
         current_main
         # Only remove older releases after a complete inventory read.
         if releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100") &&
-          old_tags=$(python3 scripts/release_retention.py "$SYSTEM" "$VERSION" "$release_id" <<< "$releases"); then
-          while IFS= read -r tag; do
-            [ -n "$tag" ] || continue
+          older=$(python3 scripts/release_retention.py "$SYSTEM" "$VERSION" "$release_id" <<< "$releases"); then
+          while IFS=$'\t' read -r old_id tag publication; do
+            [ -n "$old_id" ] || continue
+            endpoint="repos/$GITHUB_REPOSITORY/releases/$old_id"
+            if ! old_release=$(gh api "$endpoint") ||
+              ! python3 scripts/release_retention.py --check-candidate "$old_id" "$tag" "$publication" <<< "$old_release"; then
+              echo "::warning::Skipping release $tag (ID $old_id): could not confirm selected identity and state"
+              continue
+            fi
             current_main
-            gh release delete "$tag" --cleanup-tag -y || echo "::warning::Failed to delete release $tag"
-          done <<< "$old_tags"
+            # Bind deletion to the same ID even if the tag now points to a replacement Release.
+            gh api --method DELETE "$endpoint" || echo "::warning::Failed to delete release $tag (ID $old_id)"
+          done <<< "$older"
         else
           echo "::warning::Release inventory unavailable; retaining all releases"
         fi

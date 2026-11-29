@@ -156,6 +156,36 @@ if [ "$2" = -s ]; then cat > "$1"; else cp "$2" "$1"; fi
                 self.assertEqual(fit_creates, [f"ubimkvol /dev/ubi0 -N fit -s {image.stat().st_size}"])
                 self.assertNotIn("ubirmvol /dev/ubi0 -N fit", self.calls)
 
+    def test_upgrade_helpers_must_load_before_confirmation_or_ubi_mutation(self):
+        self.real_upgrade_helpers()
+        p = self.run_installer('no\n')
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertIn('User aborted', p.stdout)
+        self.assertEqual(self.calls, '')
+        cases = (
+            ('common', None, 'common.sh'),
+            ('fit', b'broken() {\n', 'fit.sh'),
+            ('nand', b'return 7\n', 'exit=7'),
+            ('nand', b'nand_upgrade_fit() { :; }\n', 'nand_find_volume'),
+            ('nand', b'nand_find_volume() { :; }\n', 'nand_upgrade_fit'),
+        )
+        for helper, replacement, diagnostic in cases:
+            with self.subTest(helper=helper, diagnostic=diagnostic):
+                self.real_upgrade_helpers()
+                path = f'lib/upgrade/{helper}.sh'
+                if replacement is None:
+                    (self.root / path).unlink()
+                else:
+                    self.put(path, replacement)
+                self.put('calls', '')
+                p = self.run_installer()
+                self.assertNotEqual(p.returncode, 0, p.stdout)
+                self.assertEqual(self.calls, '', p.stdout)
+                self.assertIn('stage=load upgrade helpers', p.stdout)
+                self.assertIn(diagnostic, p.stdout)
+                self.assertNotIn('Initialize/reinstall', p.stdout)
+                self.assertFalse((self.root / 'tmp/factory-build').exists())
+
     def test_real_helpers_fit_write_failure_stops_before_reboot(self):
         self.real_upgrade_helpers()
         self.stub("ubiupdatevol", '''echo "ubiupdatevol $*" >> /calls

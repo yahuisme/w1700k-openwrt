@@ -10,9 +10,11 @@
 
 Installer 自动写入同次构建的完整 sysupgrade，重启后无需再刷升级镜像。内嵌 Recovery 仅用于手动恢复，不会自动安装，默认管理地址为 `192.168.1.1`。
 
-原厂 U-Boot 启动默认配置为 `conf-uboot` 的 Chainloader；Chainloader 明确选择 Linux FIT 的 `config-1`。Installer 只接受完整的 `yes` 确认行；UBI 回读用 BusyBox `cmp -n` 比较实际写入长度，不创建内存中的回读副本，也不比较卷的填充字节。
+原厂 U-Boot 启动默认配置为 `conf-uboot` 的 Chainloader；Chainloader 明确选择 Linux FIT 的 `config-1`。正式 sysupgrade 的文件系统必须放在 FIT 外部数据区，起始位置和长度均按 4 KiB 对齐；外层 Installer 只使用内置 initramfs，不接受单独的 ramdisk。
 
-`installer.json` 记录本次内嵌镜像与 Installer 的大小和 SHA-256，随构建记录保存，不作为 Release 附件。下载区仅发布三个 ITB。
+Installer 在提示确认前加载并检查原生升级助手，不调用擦写操作。Installer 只接受完整的 `yes` 确认行；UBI 回读用 BusyBox `cmp -n` 比较实际写入长度，不创建内存中的回读副本，也不比较卷的填充字节。
+
+`installer.json` 记录本次内嵌镜像与 Installer 的大小和 SHA-256，随构建记录保存，不作为 Release 附件。它在 Installer 镜像写完后才提交；如果中断只留下镜像，没有该记录，可重试组装。下载区仅发布三个 ITB。
 
 ## 隔离测试
 

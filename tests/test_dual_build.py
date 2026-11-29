@@ -111,14 +111,12 @@ class DualBuildTests(unittest.TestCase):
             subprocess.run(['/usr/bin/python3', 'scripts/select_distribution.py', 'immortalwrt'],
                            cwd=root, check=True)
             script = (root / 'user/default/custom.sh').read_text()
-            # Exclude only the reviewed distro-local FullCone context refresh.
-            refresh = (
-                '\n# Refresh the ImmortalWrt FullCone patch for firewall4 3722eadc.\n'
-                'cp -f "$DK_USER/immortalwrt/firewall4-fullcone.patch" '
-                'package/network/config/firewall4/patches/001-firewall4-add-support-for-fullcone-nat.patch\n'
-                '# End firewall4 patch refresh.\n')
-            self.assertEqual(script.count(refresh), 1)
-            script = script.replace(refresh, '', 1)
+            # Exclude only the separately replayed distro-local firewall4 block.
+            start = '\n# Refresh the ImmortalWrt FullCone patch for firewall4 3722eadc.\n'
+            end = '# End firewall4 patch refresh.\n'
+            self.assertEqual(script.count(start), 1)
+            self.assertEqual(script.count(end), 1)
+            script = script[:script.index(start)] + script[script.index(end) + len(end):]
             local_patches = ('# Required patches are versioned with the firmware workflow.\n'
                              'PATCH_DIR="$DK_USER/w1700k-patches"\n')
             self.assertEqual(script.count(local_patches), 1)
@@ -207,7 +205,20 @@ done
             canonical = (ROOT / 'installer/files/installer/install.sh').read_text()
             self.assertEqual(installer, canonical.replace('/openwrt-airoha-an7581-', '/immortalwrt-airoha-an7581-'))
             # Reverse independently tested changes before the historical digest check.
+            helpers = (
+                '  . /lib/functions.sh\n  . /lib/upgrade/common.sh\n'
+                '  . /lib/upgrade/nand.sh\n  . /lib/upgrade/fit.sh\n')
+            preflight = (
+                'load_upgrade_helpers() {\n'
+                '  # Source the native definitions without calling any upgrade operation.\n'
+                '  # Call directly under errexit so a failing source cannot be masked.\n'
+                + helpers +
+                '  command -v nand_upgrade_fit >/dev/null || die "Missing upgrade helper: nand_upgrade_fit"\n'
+                '  command -v nand_find_volume >/dev/null || die "Missing upgrade helper: nand_find_volume"\n'
+                '}\n\n')
             for current, historical in (
+                (preflight, ''),
+                ('stage "load upgrade helpers"\nload_upgrade_helpers\n', ''),
                 ('  local erase_size write_size\n', ''),
                 ('  # Both native image recipes use 128 KiB blocks and 2 KiB pages. Partition\n'
                  '  # labels/offsets alone do not establish compatibility with this UBI layout.\n'
@@ -230,9 +241,14 @@ done
                  '  # volume after ubootenv, ubootenv2, factory and recovery (IDs 0 through 3).\n',
                  '  ubimkvol /dev/ubi0 -n 4 -s 126976 -N fit\n'
                  '  ubi_mknod ubi0_4\n\n'),
+                ('  export CI_KERNPART=fit CI_UBIPART=ubi\n',
+                 '  # Load OpenWrt upgrade helpers only when needed\n' + helpers +
+                 '\n  export CI_KERNPART=fit CI_UBIPART=ubi\n'),
             ):
-                self.assertEqual(installer.count(current), 1)
+                self.assertEqual(installer.count(current), 1, repr(current))
                 installer = installer.replace(current, historical, 1)
+            self.assertEqual(installer.count('installer_ubi_mknod'), 6)
+            installer = installer.replace('installer_ubi_mknod', 'ubi_mknod')
             bounded = (
                 '  ebs="$(cat "/sys/class/mtd/$(basename /dev/mtd0)/erasesize")" || die "Invalid erase size"\n'
                 '  # Bound canonical decimal before multiplication; ash arithmetic can wrap.\n'

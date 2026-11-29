@@ -310,15 +310,20 @@ elif args[0]=='api' and '/releases/tags/' in args[1]:
 ''' + READBACK + '''
 elif args[0]=='api' and '/git/ref/tags/' in args[1]:
     print(json.dumps(dict(object=dict(type='commit',sha=os.environ['GITHUB_SHA']))))
-elif args[0]=='api':
+elif args == ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha']:
     second=(root/'checked').exists(); (root/'checked').touch()
     if mode=='error' or (second and mode=='recheck-error'): sys.exit(1)
     if mode=='empty': sys.exit(0)
     if mode=='malformed': print('null'); sys.exit(0)
     print('b'*40 if mode=='stale' or (second and mode=='advance') else os.environ['GITHUB_SHA'])
+elif len(args) == 2 and args[0]=='api' and args[1].startswith('repos/fixture/repo/releases/'):
+    release_id = int(args[1].rsplit('/', 1)[1])
+    rows, = json.loads((root/'releases.json').read_text())
+    print(json.dumps(next(row for row in rows if row['id'] == release_id)))
 elif args[:2]==['release','create']:
     if mode=='create-error': sys.exit(1)
-elif args[:2]!=['release','delete']: sys.exit(99)
+elif not (len(args) == 4 and args[:3] == ['api', '--method', 'DELETE']
+          and args[3].startswith('repos/fixture/repo/releases/')): sys.exit(99)
 ''')
                 gh.chmod(0o755)
                 version = (base / 'firmware/version.txt').read_text().strip()
@@ -333,17 +338,19 @@ elif args[:2]!=['release','delete']: sys.exit(99)
                 (base / 'releases.json').write_text(json.dumps([entries]))
                 env = dict(os.environ, PATH=tmp + ':' + os.environ['PATH'], STUB_ROOT=tmp, CASE=case,
                            GITHUB_SHA='a'*40, GITHUB_REPOSITORY='fixture/repo')
-                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', render(step('Publish firmware and prune releases')['run'], {
+                result = subprocess.run(['bash', '-e', '-c', render(step('Publish firmware and prune releases')['run'], {
                     'steps.stage.outputs.acceptance': hashlib.sha256((base / 'firmware/accepted-images.json').read_bytes()).hexdigest()})], cwd=base, env=env, text=True, capture_output=True)
                 calls = [json.loads(line) for line in (base / 'calls').read_text().splitlines()]
                 creates = [c for c in calls if c[:2] == ['release', 'create']]
-                deletes = [c[2] for c in calls if c[:2] == ['release', 'delete']]
+                deletes = [c for c in calls if c[:2] == ['release', 'delete'] or c[0] == 'api' and 'DELETE' in c]
                 self.assertEqual(result.returncode == 0, case in ('fresh', 'stale', 'advance'), result.stderr)
                 self.assertEqual(bool(creates), case in ('fresh', 'advance', 'recheck-error', 'create-error'))
                 if case == 'extra-itb':
                     self.assertIn('unexpected staged ITB inventory', result.stderr)
                 if creates: self.assertEqual(creates[0][creates[0].index('--target') + 1], 'a'*40)
-                self.assertEqual(set(deletes), set(standard) if case == 'fresh' else set())
+                self.assertCountEqual(deletes, [
+                    ['api', '--method', 'DELETE', f"repos/fixture/repo/releases/{row['id']}"]
+                    for row in entries if row['tag_name'] in standard] if case == 'fresh' else [], result.stdout + result.stderr)
                 self.assertEqual(calls[0], ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha'])
                 if case == 'stale':
                     # A successful skipped publication leaves ordinary cache steps runnable.

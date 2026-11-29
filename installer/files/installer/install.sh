@@ -124,7 +124,7 @@ prompt_confirm() {
   [ "$answer" = "yes" ]
 }
 
-ubi_mknod() {
+installer_ubi_mknod() {
   local dev="$1"
   dev="${dev##*/}"
 
@@ -293,12 +293,12 @@ install_prepare_ubi() {
   sync
   sleep 1
 
-  [ -e /dev/ubi0 ] || ubi_mknod ubi0
+  [ -e /dev/ubi0 ] || installer_ubi_mknod ubi0
 
   ubimkvol /dev/ubi0 -n 0 -s 126976 -N ubootenv
-  ubi_mknod ubi0_0
+  installer_ubi_mknod ubi0_0
   ubimkvol /dev/ubi0 -n 1 -s 126976 -N ubootenv2
-  ubi_mknod ubi0_1
+  installer_ubi_mknod ubi0_1
 }
 
 verify_volume() {
@@ -314,7 +314,7 @@ install_write_factory() {
   local factory_bin_path="$1"
 
   ubimkvol /dev/ubi0 -n 2 -t static -s "$(wc -c < "$factory_bin_path")" -N factory
-  ubi_mknod ubi0_2
+  installer_ubi_mknod ubi0_2
   ubiupdatevol /dev/ubi0_2 "$factory_bin_path"
   verify_volume "$factory_bin_path" /dev/ubi0_2
   sync
@@ -325,22 +325,27 @@ install_write_recovery() {
   local recovery_image="$1"
 
   ubimkvol /dev/ubi0 -n 3 -s "$(wc -c < "$recovery_image")" -N recovery
-  ubi_mknod ubi0_3
+  installer_ubi_mknod ubi0_3
   ubiupdatevol /dev/ubi0_3 "$recovery_image"
   verify_volume "$recovery_image" /dev/ubi0_3
   sync
   sleep 1
 }
 
-install_write_openwrt() {
-  # On freshly formatted UBI, nand_upgrade_fit creates the full-size fit
-  # volume after ubootenv, ubootenv2, factory and recovery (IDs 0 through 3).
-  # Load OpenWrt upgrade helpers only when needed
+load_upgrade_helpers() {
+  # Source the native definitions without calling any upgrade operation.
+  # Call directly under errexit so a failing source cannot be masked.
   . /lib/functions.sh
   . /lib/upgrade/common.sh
   . /lib/upgrade/nand.sh
   . /lib/upgrade/fit.sh
+  command -v nand_upgrade_fit >/dev/null || die "Missing upgrade helper: nand_upgrade_fit"
+  command -v nand_find_volume >/dev/null || die "Missing upgrade helper: nand_find_volume"
+}
 
+install_write_openwrt() {
+  # On freshly formatted UBI, nand_upgrade_fit creates the full-size fit
+  # volume after ubootenv, ubootenv2, factory and recovery (IDs 0 through 3).
   export CI_KERNPART=fit CI_UBIPART=ubi
 
   log "Installing sysupgrade image via nand_upgrade_fit..."
@@ -357,6 +362,8 @@ stage "verify payload"
 require_file "$RECOVERY_IMAGE"
 require_file "$SYSUPGRADE_IMAGE"
 verify_payloads
+stage "load upgrade helpers"
+load_upgrade_helpers
 
 if ! prompt_confirm; then
   log "User aborted."

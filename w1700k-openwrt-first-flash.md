@@ -98,13 +98,15 @@ setenv serverip 192.168.1.10 ; setenv ipaddr 192.168.1.1 ; tftpboot 0x89000000 o
 
 无论以前是否刷过，均逐行执行。**每步确认成功后再继续；如有报错，停在原厂 U-Boot，不要重启，保留串口日志。**
 
+确认 Chainloader 写入成功后才执行 `saveenv`，避免过早保存指向未写好镜像的启动命令。确认 `saveenv` 成功后再重启。
+
 ```text
 setenv one flash read 0x600000 0x100000 \$loadaddr
 setenv two "; bootm"
 setenv bootcmd "$one$two"
-saveenv
 flash erase 0x600000 0x100000
 flash write 0x600000 0x100000 0x89000000
+saveenv
 reset
 ```
 

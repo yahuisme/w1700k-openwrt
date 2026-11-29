@@ -12,6 +12,11 @@ from test_cache_workflow import ROOT
 from test_cache_helper import GH, entry
 from record_fixture import prepare, READBACK
 
+
+def release_deletes(calls):
+    return [call for call in calls if call[:2] == ['release', 'delete'] or call[0] == 'api' and 'DELETE' in call]
+
+
 class PublishOrderTests(unittest.TestCase):
     fixture = release.ReleaseTests.fixture
     def run_block(self, base, name, **extra):
@@ -166,6 +171,22 @@ export -f sudo nproc make python3 docker_exec git
 
 
 class CachePublicationIntegrationTests(unittest.TestCase):
+    def test_record_preparation_preserves_device_manifest(self):
+        for exists in (True, False):
+            with self.subTest(exists=exists), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                output, _ = release.ReleaseTests().fixture(base)
+                manifest = output / (release.IMAGE.removesuffix('-squashfs-sysupgrade.itb') + '.manifest')
+                if exists:
+                    if not manifest.exists():
+                        manifest.write_bytes(b'fixture-package - 2\n')
+                    expected = manifest.read_bytes()
+                else:
+                    manifest.unlink(missing_ok=True)
+                    expected = b'fixture-package - 1\n'
+                prepare(base)
+                self.assertEqual(manifest.read_bytes(), expected)
+
     def test_stage_status_gate_after_complete_cache_tail(self):
         publish = step('Publish firmware and prune releases')
         self.assertEqual(step('Validate and stage firmware').get('id'), 'stage')
@@ -227,12 +248,15 @@ elif a[:2] == ['release', 'create']:
         image.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
     p.write_text(json.dumps(s)); sys.exit(19 if os.environ['FAULT']=='publish' else 0)
 elif a == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']:
-    p.write_text(json.dumps(s))
     current = Path('firmware/version.txt').read_text().strip()
     old = current.rsplit('-r', 1)[0] + '-r1-24.01.01_08.00.00'
-    print(json.dumps([[dict(tag_name=tag, id=1000 if tag == current else i, draft=False, prerelease=False, published_at=f'2024-01-0{i}T00:00:00Z')
-                       for i,tag in enumerate([old,current],1)]])); sys.exit(0)
-elif a[:2] == ['release', 'delete']:
+    s['releases'] = [dict(tag_name=tag, id=1000 if tag == current else i, draft=False,
+                          prerelease=False, published_at=f'2024-01-0{i}T00:00:00Z')
+                     for i,tag in enumerate([old,current],1)]
+    p.write_text(json.dumps(s)); print(json.dumps([s['releases']])); sys.exit(0)
+elif a == ['api', 'repos/fixture/repo/releases/1']:
+    p.write_text(json.dumps(s)); print(json.dumps(s['releases'][0])); sys.exit(0)
+elif a == ['api', '--method', 'DELETE', 'repos/fixture/repo/releases/1']:
     p.write_text(json.dumps(s)); sys.exit(0)
 elif a == ['api', '--paginate'""")
             (base / 'gh').write_text(gh)
@@ -314,7 +338,8 @@ export -f make docker_exec sudo git
                     continue
                 executed.append(name)
                 if 'run' in item:
-                    result = subprocess.run(['bash', '-eo', 'pipefail', '-c', prefix + render(item['run'], values)],
+                    shell = ['bash', '-e'] if name == 'Publish firmware and prune releases' else ['bash', '-eo', 'pipefail']
+                    result = subprocess.run(shell + ['-c', prefix + render(item['run'], values)],
                                             cwd=base, env=dict(env, **render_env(item, values)), text=True, capture_output=True)
                     rc = result.returncode
                     logs.append(name + '\n' + result.stdout + result.stderr)
@@ -386,9 +411,8 @@ export -f make docker_exec sudo git
                     self.assertEqual(outcomes['Validate and stage firmware'], 'skipped', log)
                 creates = [call for call in inventory['calls'] if call[:2] == ['release', 'create']]
                 self.assertEqual(bool(creates), published, log)
-                deletes = [call[2] for call in inventory['calls'] if call[:2] == ['release', 'delete']]
-                current = creates[0][2] if creates else ''
-                self.assertEqual(deletes, [current.rsplit('-r', 1)[0] + '-r1-24.01.01_08.00.00']
+                self.assertEqual(release_deletes(inventory['calls']),
+                                 [['api', '--method', 'DELETE', 'repos/fixture/repo/releases/1']]
                                  if published and fault != 'publish' else [], log)
                 self.assertEqual(outcomes['Publish firmware and prune releases'],
                                  'failure' if fault == 'publish' else 'success' if published else 'skipped', log)
@@ -418,15 +442,15 @@ export -f make docker_exec sudo git
                 self.assertEqual(outcomes['Build installer'], 'skipped', log)
                 self.assertEqual(outcomes['Validate and stage firmware'], 'skipped', log)
                 self.assertEqual(outcomes['Publish firmware and prune releases'], 'skipped', log)
-                self.assertFalse(any(call[:2] in (['release', 'create'], ['release', 'delete'])
-                                     for call in inventory['calls']), log)
+                self.assertFalse(any(call[:2] == ['release', 'create'] for call in inventory['calls']), log)
+                self.assertFalse(release_deletes(inventory['calls']), log)
 
     def test_native_and_staged_corruption_never_mutate_releases(self):
         for fault in ('pre-stage-corruption', 'post-stage-corruption', 'record-and-image-corruption'):
             with self.subTest(fault=fault):
                 outcomes, _, inventory, log = self.replay(fault)
-                self.assertFalse(any(call[:2] in (['release', 'create'], ['release', 'delete'])
-                                     for call in inventory['calls']), log)
+                self.assertFalse(any(call[:2] == ['release', 'create'] for call in inventory['calls']), log)
+                self.assertFalse(release_deletes(inventory['calls']), log)
                 if fault == 'pre-stage-corruption':
                     self.assertEqual(outcomes['Validate formal firmware'], 'failure', log)
                     self.assertEqual(outcomes['Validate and stage firmware'], 'skipped', log)
@@ -437,7 +461,7 @@ export -f make docker_exec sudo git
     def test_same_size_uploaded_mutation_fails_frozen_digest_before_retention(self):
         outcomes, _, inventory, log = self.replay('post-create-corruption')
         self.assertTrue(any(call[:2] == ['release', 'create'] for call in inventory['calls']), log)
-        self.assertFalse(any(call[:2] == ['release', 'delete'] for call in inventory['calls']), log)
+        self.assertFalse(release_deletes(inventory['calls']), log)
         self.assertEqual(outcomes['Publish firmware and prune releases'], 'failure', log)
         self.assertIn('Release asset digest mismatch', log)
 

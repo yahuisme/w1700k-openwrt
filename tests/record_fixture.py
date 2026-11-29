@@ -79,8 +79,10 @@ def prepare(base):
     (base / 'bin/targets').symlink_to(base / 'openwrt_bin/targets')
     target = base / 'openwrt_bin/targets/airoha/an7581'
     image, = target.glob('*-squashfs-sysupgrade.itb')
-    manifest = image.name.removesuffix('-squashfs-sysupgrade.itb') + '.manifest'
-    (target / manifest).write_text('fixture-package - 1\n')
+    manifest = target / (image.name.removesuffix('-squashfs-sysupgrade.itb') + '.manifest')
+    # The firmware fixture may already supply a distro-specific device manifest.
+    if not manifest.exists():
+        manifest.write_text('fixture-package - 1\n')
     metadata = target / 'installer.json'
     if metadata.exists():
         record = json.loads(metadata.read_text())

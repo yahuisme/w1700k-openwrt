@@ -4,24 +4,60 @@
 # Retained sysupgrade settings always take precedence over project defaults.
 [ ! -f /sysupgrade.tgz ] && [ ! -f /tmp/sysupgrade.tar ] || exit 0
 
+LIVE=/tmp/.uci/aurora
+RETRY=/etc/.w1700k-aurora-retry
+retire_aurora() {
+    # Persist the commit and script removal before dropping the retry guard.
+    sync && rm -f /etc/uci-defaults/99-w1700k-aurora && sync && rm -rf "$RETRY"
+}
+if [ -d "$RETRY" ]; then
+    BEFORE="$(cat "$RETRY/sha256")" && CURRENT="$(sha256sum < /etc/config/aurora)" || exit 1
+    if [ "$BEFORE" != "$CURRENT" ] || [ -s "$LIVE" ]; then
+        echo 'W1700K Aurora defaults: configuration was committed or edited; skipping pending defaults' >&2
+    elif [ ! -s "$RETRY/aurora" ] || ! uci -p "$RETRY" commit aurora; then
+        echo 'W1700K Aurora defaults: commit failed; retaining it for retry' >&2
+        exit 1
+    fi
+    retire_aurora
+    exit $?
+fi
+
 # Do not create or reset an unknown schema; retry once Aurora is initialized.
 [ "$(uci -q get aurora.theme)" = 'aurora' ] || exit 1
 
 # Boot commits even when a defaults script fails. Like the main defaults,
 # stage changes privately with -P, which still reads earlier defaults' deltas.
 WORK="$(mktemp -d /tmp/w1700k-aurora.XXXXXX)" || exit 1
-LIVE=/tmp/.uci/aurora
+PENDING=
 cleanup() {
     STATUS=$?
     trap '' HUP INT TERM
     trap - EXIT
     # Check the published inode, not the mv status or absence of its source.
-    # A signal after rename must not leave this script queued for another boot.
+    # A completed rename still needs a checked commit before boot retires us.
     if [ "$WORK/receipt" -ef "$LIVE" ]; then
-        STATUS=0
+        commit_aurora
+        STATUS=$?
+    elif [ -n "$PENDING" ] && [ ! -e "$PENDING" ]; then
+        rm -rf "$RETRY"
     fi
+    [ -z "$PENDING" ] || rm -rf "$PENDING"
     rm -rf "$WORK"
     exit "$STATUS"
+}
+commit_aurora() {
+    if ! uci commit aurora; then
+        echo 'W1700K Aurora defaults: commit failed; retaining initialization for retry' >&2
+        return 1
+    fi
+    retire_aurora
+}
+prepare_retry() {
+    PENDING="$(mktemp -d /etc/.w1700k-aurora.XXXXXX)" || return 1
+    sha256sum < /etc/config/aurora > "$PENDING/sha256" || return 1
+    cp "$1" "$PENDING/aurora" || return 1
+    # Flush the journal data before making its directory name visible on UBIFS.
+    sync && mv -T "$PENDING" "$RETRY" && sync
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -29,8 +65,18 @@ STAGE="$WORK/delta"
 mkdir -p "$STAGE" /tmp/.uci || exit 1
 uci -P "$STAGE" -q set aurora.theme.nav_type='sidebar' || exit 1
 uci -P "$STAGE" -q set aurora.theme.struct_radius_base='0.125rem' || exit 1
-# UCI emits no delta when both values already match.
-[ -s "$STAGE/aurora" ] || exit 0
+# UCI emits no delta when both values already match, possibly because the
+# package's earlier defaults still have those values in uncommitted deltas.
+if [ ! -s "$STAGE/aurora" ]; then
+    if [ -s "$LIVE" ]; then
+        prepare_retry "$LIVE" || exit 1
+        # These deltas are already live. Keep the retry copy if commit fails.
+        PENDING=
+        commit_aurora
+        exit $?
+    fi
+    exit 0
+fi
 
 # Only one UCI package is touched, so a single rename publishes both changes
 # together. Keep earlier Aurora deltas ahead of ours and leave others alone.
@@ -39,4 +85,5 @@ if [ -f "$LIVE" ]; then
 fi
 cat "$STAGE/aurora" >> "$WORK/aurora" || exit 1
 ln "$WORK/aurora" "$WORK/receipt" || exit 1
+prepare_retry "$WORK/aurora" || exit 1
 mv -fT "$WORK/aurora" "$LIVE"

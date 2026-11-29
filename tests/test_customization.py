@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_defaults_cleanup import CALLER
+from test_defaults_cleanup import CALLER, RECORD_JOURNAL_RENAME, SYNC_STUB
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = ROOT / 'user/default/files/etc/uci-defaults'
@@ -17,7 +17,8 @@ RADIUS = 'aurora.theme.struct_radius_base'
 
 
 class AuroraDefaultsTests(unittest.TestCase):
-    def run_boot(self, *, retained=None, section='aurora', fault='', main=False, already=False):
+    def run_boot(self, *, retained=None, section='aurora', fault='', main=False, already=False,
+                 edit_after_failure=False, interrupt_retirement=False):
         self.assertEqual(os.geteuid(), 0, 'isolated chroot requires root')
         uci = os.environ.get('DEFAULTS_UCI') or shutil.which('uci')
         if not uci:
@@ -34,14 +35,13 @@ class AuroraDefaultsTests(unittest.TestCase):
                         target = root / token.lstrip('/')
                         target.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(token, target)
-            for applet in ('sh', 'ls', 'basename', 'rm', 'sed', 'mktemp', 'mkdir', 'cp', 'cat', 'ln'):
+            for applet in ('sh', 'ls', 'basename', 'rm', 'sed', 'mktemp', 'mkdir', 'cp', 'cat', 'ln', 'sha256sum'):
                 (root / 'bin' / applet).symlink_to('busybox')
             for name in ('dev/null', 'lib/functions/system.sh'):
                 (root / name).touch()
             for name, text in {
-                'bin/sync': '#!/bin/sh\nexit 0\n',
-                'bin/mv': '''#!/bin/sh
-if [ "$3" = /tmp/.uci/aurora ]; then
+                'bin/sync': SYNC_STUB,
+                'bin/mv': '#!/bin/sh\n' + RECORD_JOURNAL_RENAME + '''if [ "$3" = /tmp/.uci/aurora ]; then
     case "$FAULT" in
         publish|missing-source)
             echo "$FAULT" >> /faults
@@ -65,6 +65,12 @@ exec /bin/busybox mv "$@"
 printf '%s\\n' "$*" >> /calls
 # Fail just the targeted set; all real changes (and native boot's commit)
 # otherwise go through the installed UCI binary and its delta directories.
+if [ "$FAULT" = commit-aurora ]; then
+    case "$*" in
+        'commit aurora') echo "$FAULT" >> /faults; exit 1;;
+        'commit') exec /sbin/uci-real commit system;;
+    esac
+fi
 for arg; do
     if [ -n "$FAULT" ] && [ "${arg%%=*}" = "$FAULT" ]; then
         printf '%s\\n' "$FAULT" >> /faults
@@ -106,6 +112,15 @@ exec /sbin/uci-real "$@"
             if os.environ.get('DEFAULTS_BOOT_SOURCE'):
                 source = Path(os.environ['DEFAULTS_BOOT_SOURCE']).read_text()
                 caller = source[source.index('uci_apply_defaults() {'):source.index('\nboot() {')]
+            caller = '''rm() {
+    if [ "$INTERRUPT_RETIREMENT" = 1 ]; then
+        case "$*" in
+            '-f /etc/uci-defaults/99-w1700k-aurora'|'-f 99-w1700k-aurora') return 1;;
+        esac
+    fi
+    command rm "$@"
+}
+''' + caller
             (root / 'boot-caller').write_text(caller + '\nuci_apply_defaults\n')
             env = dict(os.environ, PATH='/sbin:/bin', FAULT=fault)
 
@@ -115,9 +130,35 @@ exec /sbin/uci-real "$@"
 
             before = sh('/sbin/uci-real show')
             sh('. /boot-caller')
+            if not retained and not fault and section == 'aurora' and not already:
+                self.assertEqual((root / 'journal-order').read_text().splitlines()[:4],
+                                 ['sync', 'journal', 'sync', 'live'])
             after = sh('/sbin/uci-real show')
             calls = (root / 'calls').read_text().splitlines()
             exists = (scripts / AURORA).exists()
+            if fault == 'commit-aurora':
+                self.assertTrue(exists, calls)
+                self.assertIn('commit aurora', calls)
+                self.assertIn("option nav_type 'mega-menu'", (root / 'etc/config/aurora').read_text())
+                shutil.rmtree(root / 'tmp/.uci')
+                (root / 'tmp/.uci').mkdir()
+                env['FAULT'] = ''
+                if edit_after_failure:
+                    sh("uci set aurora.theme.struct_radius_base='0.75rem' && uci commit aurora")
+                saved = (root / 'etc/config/aurora').read_bytes()
+                if interrupt_retirement:
+                    env['INTERRUPT_RETIREMENT'] = '1'
+                    sh('. /boot-caller || :')
+                    self.assertTrue((scripts / AURORA).exists())
+                    self.assertTrue((root / 'etc/.w1700k-aurora-retry').is_dir())
+                    env['INTERRUPT_RETIREMENT'] = '0'
+                sh('. /boot-caller')
+                if edit_after_failure:
+                    self.assertEqual((root / 'etc/config/aurora').read_bytes(), saved)
+                else:
+                    self.assertIn("option nav_type 'sidebar'", (root / 'etc/config/aurora').read_text())
+                self.assertFalse((scripts / AURORA).exists())
+                self.assertFalse((root / 'etc/.w1700k-aurora-retry').exists())
             self.assertEqual(sh('/sbin/uci-real changes'), '')
             self.assertEqual(list((root / 'tmp').glob('w1700k-aurora.*')), [])
             if fault:
@@ -162,6 +203,14 @@ exec /sbin/uci-real "$@"
                 before, after, _, exists = self.run_boot(fault=key)
                 self.assertEqual(after, before)
                 self.assertTrue(exists)
+
+    def test_failed_aurora_commit_retains_defaults_for_retry(self):
+        for edited in (False, True):
+            with self.subTest(edited=edited):
+                self.run_boot(fault='commit-aurora', edit_after_failure=edited)
+
+    def test_interrupted_retirement_does_not_regenerate_aurora_defaults(self):
+        self.run_boot(fault='commit-aurora', edit_after_failure=True, interrupt_retirement=True)
 
     def test_main_defaults_preserve_aurora_publication_or_failed_transaction(self):
         for fault in ('', RADIUS):

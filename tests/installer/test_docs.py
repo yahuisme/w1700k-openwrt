@@ -51,13 +51,14 @@ class InstallerDocsTest(unittest.TestCase):
                 flash, _ = text.split('### 写入 Chainloader', 1)[1].split('### 启动 Installer', 1)
                 self.assertIn('不能在替换版 U-Boot 中执行', flash.split('```', 1)[0])
                 self.assertIn('已有 `bootcmd_orig` 就保留原值', flash)
+                self.assertIn('确认 Chainloader 写入成功后才执行 `saveenv`', flash)
                 blocks = re.findall(r'```text\n(.*?)\n```', flash, re.S)
                 self.assertEqual(len(blocks), 2)
                 self.assertIn(f'tftpboot 0x89000000 {system}-airoha-an7581-gemtek_w1700k-ubi-chainload-uboot.itb', blocks[0])
                 self.assertEqual(blocks[1].splitlines(), [
                     r'setenv one flash read 0x600000 0x100000 \$loadaddr',
-                    'setenv two "; bootm"', 'setenv bootcmd "$one$two"', 'saveenv',
-                    'flash erase 0x600000 0x100000', 'flash write 0x600000 0x100000 0x89000000', 'reset',
+                    'setenv two "; bootm"', 'setenv bootcmd "$one$two"',
+                    'flash erase 0x600000 0x100000', 'flash write 0x600000 0x100000 0x89000000', 'saveenv', 'reset',
                 ])
                 self.assertIn('无论以前是否刷过，均逐行执行', flash)
                 self.assertIn('每步确认成功后再继续；如有报错，停在原厂 U-Boot，不要重启', flash.split(blocks[1], 1)[0])

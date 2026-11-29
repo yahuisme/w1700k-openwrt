@@ -16,6 +16,8 @@ Refresh against firewall4 3722eadc088c3ab81389596ca9796112b436583a:
 remove retired disable_ipv6 comment context and retain related_l3devs.
 Probe only when either family requests FullCone. If the probe fails, fall
 back to ordinary masquerading for both families without changing UCI.
+Keep native masquerading for zones with address restrictions, instead of
+emitting unfiltered FullCone rules. Preserve native automatic helper policy.
 ---
 --- a/root/etc/config/firewall
 +++ b/root/etc/config/firewall
@@ -36,10 +38,10 @@ back to ordinary masquerading for both families without changing UCI.
  {%   for (let redirect in fw4.redirects(`dstnat_${zone.name}`)): %}
  		{%+ include("redirect.uc", { fw4, zone, redirect }) %}
  {%   endfor %}
-+{%   if (zone.masq && fw4.default_option("fullcone")): %}
++{%   if (zone.fullcone4): %}
 +		{%+ include("zone-fullcone.uc", { fw4, zone, family: 4, direction: "dstnat" }) %}
 +{%   endif %}
-+{%   if (zone.masq6 && fw4.default_option("fullcone6")): %}
++{%   if (zone.fullcone6): %}
 +		{%+ include("zone-fullcone.uc", { fw4, zone, family: 6, direction: "dstnat" }) %}
 +{%   endif %}
  {%   fw4.includes('chain-append', `dstnat_${zone.name}`) %}
@@ -50,7 +52,7 @@ back to ordinary masquerading for both families without changing UCI.
  		{%+ include("redirect.uc", { fw4, zone, redirect }) %}
  {%   endfor %}
 -{%   if (zone.masq): %}
-+{%   if (zone.masq && !fw4.default_option("fullcone")): %}
++{%   if (zone.masq && !zone.fullcone4): %}
  {%    for (let saddrs in zone.masq4_src_subnets): %}
  {%     for (let daddrs in zone.masq4_dest_subnets): %}
  		{%+ include("zone-masq.uc", { fw4, zone, family: 4, saddrs, daddrs }) %}
@@ -58,17 +60,17 @@ back to ordinary masquerading for both families without changing UCI.
  {%    endfor %}
  {%   endif %}
 -{%   if (zone.masq6): %}
-+{%   if (zone.masq6 && !fw4.default_option("fullcone6")): %}
++{%   if (zone.masq6 && !zone.fullcone6): %}
  {%    for (let saddrs in zone.masq6_src_subnets): %}
  {%     for (let daddrs in zone.masq6_dest_subnets): %}
  		{%+ include("zone-masq.uc", { fw4, zone, family: 6, saddrs, daddrs }) %}
  {%     endfor %}
  {%    endfor %}
  {%   endif %}
-+{%   if (zone.masq && fw4.default_option("fullcone")): %}
++{%   if (zone.fullcone4): %}
 +		{%+ include("zone-fullcone.uc", { fw4, zone, family: 4, direction: "srcnat" }) %}
 +{%   endif %}
-+{%   if (zone.masq6 && fw4.default_option("fullcone6")): %}
++{%   if (zone.fullcone6): %}
 +		{%+ include("zone-fullcone.uc", { fw4, zone, family: 6, direction: "srcnat" }) %}
 +{%   endif %}
  {%   fw4.includes('chain-append', `srcnat_${zone.name}`) %}
@@ -190,26 +192,23 @@ back to ordinary masquerading for both families without changing UCI.
  		zone.related_physdevs = related_physdevs;
  		zone.related_l3devs = related_l3devs;
  
--		if (zone.masq || zone.masq6)
-+		if (zone.masq) {
++		let restricted_masq = length(zone.masq_src) || length(zone.masq_dest);
++		zone.fullcone4 = zone.masq && this.state.defaults.fullcone && !restricted_masq;
++		zone.fullcone6 = zone.masq6 && this.state.defaults.fullcone6 && !restricted_masq;
++
+ 		if (zone.masq || zone.masq6)
  			zone.dflags.snat = true;
--
--		if ((zone.auto_helper && !(zone.masq || zone.masq6)) || length(zone.helper)) {
-+			if (this.state.defaults.fullcone) {
-+				zone.dflags.dnat = true;
-+				this.myinfo_section(data, "IPv4 fullcone enabled for zone '" + zone.name + "'");
-+			}
+ 
++		if (zone.fullcone4) {
++			zone.dflags.dnat = true;
++			this.myinfo_section(data, "IPv4 fullcone enabled for zone '" + zone.name + "'");
++		}
++		if (zone.fullcone6) {
++			zone.dflags.dnat = true;
++			this.myinfo_section(data, "IPv6 fullcone enabled for zone '" + zone.name + "'");
 +		}
 +
-+		if (zone.masq6) {
-+			zone.dflags.snat = true;
-+			if (this.state.defaults.fullcone6) {
-+				zone.dflags.dnat = true;
-+				this.myinfo_section(data, "IPv6 fullcone enabled for zone '" + zone.name + "'");
-+			}
-+		}
-+
-+		if ((zone.auto_helper && !(zone.masq || zone.masq6 || this.state.defaults.fullcone || this.state.defaults.fullcone6)) || length(zone.helper)) {
+ 		if ((zone.auto_helper && !(zone.masq || zone.masq6)) || length(zone.helper)) {
  			zone.dflags.helper = false;
  
  			for (let helper in (length(zone.helper) ? zone.helper : this.state.helpers)) {

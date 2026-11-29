@@ -130,6 +130,20 @@ class MigrationIntegrity(unittest.TestCase):
                                                     cwd=tmp, capture_output=True, text=True)
                             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                             original = target.read_bytes()
+                    if source == COMMON[4]:
+                        # Preserve the historical patch and admit only the reviewed
+                        # removal of the frequency-unknown fallback.
+                        delta = ROOT / 'tests/fixtures/iwinfo-scan/999-frequency-only.diff.fixture'
+                        self.assertEqual(hashlib.sha256(delta.read_bytes()).hexdigest(),
+                                         '7ba3fd99bd417a74df38e9e2d346e23d36647d79afda15480fff17dce79d7bc8')
+                        with tempfile.TemporaryDirectory() as tmp:
+                            target = Path(tmp) / 'user/w1700k-patches' / source
+                            target.parent.mkdir(parents=True)
+                            target.write_bytes(original)
+                            subprocess.run(['patch', '-p1', '--batch', '--fuzz=0',
+                                            '--no-backup-if-mismatch', '-i', str(delta)], cwd=tmp, check=True,
+                                           capture_output=True)
+                            original = target.read_bytes()
                     if source == "patches/998-single-wiphy.patch":
                         # Exact historical -> native-radio/info/cache/tab delta only.
                         # Keep historical Git bytes; the fixture preimage must be unique.

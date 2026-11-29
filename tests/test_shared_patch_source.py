@@ -144,6 +144,9 @@ echo() { if [ "$*" = 2 ] && [ "$RESTORE" = no ]; then return 1; fi; command echo
                                   'package/network/config/firewall4/patches'):
                     if (source / directory).is_dir():
                         shutil.copytree(source / directory, work / directory)
+                if distro == 'immortalwrt':
+                    recipe_path = 'package/network/config/firewall4/Makefile'
+                    shutil.copyfile(source / recipe_path, work / recipe_path)
                 # Source overlays use a directory copy: missing an individual
                 # required patch must not silently omit that behavior.
                 stub = '''git() {

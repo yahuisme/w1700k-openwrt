@@ -76,6 +76,10 @@ done
 # The backports are reviewed only for this mt76 source and native predecessor set.
 # Stop on absorption/drift instead of overwriting a new upstream patch.
 MT76_RECIPE=package/kernel/mt76
+if [ -e "$MT76_RECIPE/patches/series" ] || [ -L "$MT76_RECIPE/patches/series" ]; then
+    echo 'ERROR: unreviewed mt76 patch series; review backport order' >&2
+    exit 1
+fi
 if [ "$(grep -E '^PKG_(SOURCE_VERSION|MIRROR_HASH):=' "$MT76_RECIPE/Makefile")" != 'PKG_SOURCE_VERSION:=0936617dc529ff9da0385221d3fa6de732231177
 PKG_MIRROR_HASH:=3a3844097e66021f21f0ec8508cb740ef6536a2243f74c47fd5a898edb26839f' ]; then
     echo 'ERROR: unreviewed mt76 source; review backport absorption' >&2

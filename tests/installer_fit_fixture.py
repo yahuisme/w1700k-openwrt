@@ -3,7 +3,8 @@ from pathlib import Path
 import subprocess
 
 
-def make_fit(directory, *, external=True, position=None, kernel=None, kind='sysupgrade'):
+def make_fit(directory, *, external=True, position=None, alignment=4096, rootfs_size=4096,
+             kernel=None, kind='sysupgrade', ramdisk=False):
     """Return a hashed FIT for the selected role; directory must already exist.
 
     External data uses data-offset by default; position selects data-position.
@@ -12,7 +13,7 @@ def make_fit(directory, *, external=True, position=None, kernel=None, kind='sysu
     compression = 'gzip' if kind == 'sysupgrade' else 'lzma'
     config = 'conf-uboot' if kind == 'chainloader' else 'config-1'
     (directory / 'kernel.bin').write_bytes(kernel if kernel is not None else b'fixture kernel payload\n' * 3)
-    (directory / 'rootfs.bin').write_bytes(b'fixture rootfs payload\n' * 4)
+    (directory / 'rootfs.bin').write_bytes(b'fixture rootfs payload\n'.ljust(rootfs_size, b'\0'))
     (directory / 'board.dts').write_text('/dts-v1/; / { compatible = "gemtek,w1700k-ubi"; };\n')
     subprocess.run(['dtc', '-I', 'dts', '-O', 'dtb', '-o', 'board.dtb', 'board.dts'],
                    cwd=directory, check=True, capture_output=True)
@@ -39,7 +40,7 @@ def make_fit(directory, *, external=True, position=None, kernel=None, kind='sysu
         rootfs-1 {
             description = "rootfs";
             data = /incbin/("rootfs.bin");
-            type = "filesystem"; arch = "arm64"; compression = "none";
+            type = "@TYPE@"; arch = "arm64"; compression = "none";
             hash-1 { algo = "sha256"; };
         };
     };
@@ -49,10 +50,11 @@ def make_fit(directory, *, external=True, position=None, kernel=None, kind='sysu
     };
 };
 '''.replace('@COMPRESSION@', compression).replace('@CONFIG@', config).replace(
-        '@LOADABLES@', 'loadables = "rootfs-1";' if kind == 'sysupgrade' else ''))
+        '@TYPE@', 'ramdisk' if ramdisk else 'filesystem').replace('@LOADABLES@',
+        'loadables = "rootfs-1";' if kind == 'sysupgrade' else 'ramdisk = "rootfs-1";' if ramdisk else ''))
     command = ['mkimage', '-f', 'fixture.its']
     if external:
-        command += ['-E']
+        command += ['-E', '-B', hex(alignment)]
     if position is not None:
         command += ['-p', hex(position)]
     subprocess.run(command + ['fixture.itb'], cwd=directory, check=True, capture_output=True)

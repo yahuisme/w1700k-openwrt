@@ -70,6 +70,16 @@ class IwinfoScan(unittest.TestCase):
         self.assertRegex(body, r'if \(nl80211_send\(req, NULL, NULL\)\)\s+return NULL;')
         self.assertLess(body.index('NL80211_ATTR_VIF_RADIO_MASK'), body.index('nl80211_send'))
 
+    def test_txpower_list_uses_only_a_known_frequency(self):
+        query = function(self.source, 'nl80211_get_txpwrlist')
+        callback = function(self.source, 'nl80211_get_txpwrlist_cb')
+        self.assertRegex(query, r'if \(nl80211_get_frequency\(ifname, &txpwrlist.freq\) \|\| txpwrlist.freq <= 0\)\s+goto out;')
+        self.assertLess(query.index('nl80211_get_frequency('), query.index('nl80211_get_protocol_features('))
+        self.assertNotIn('nl80211_get_channel(', query)
+        self.assertIn('if (freq_cmp == txpwrlist->freq)', callback)
+        self.assertNotIn('nl80211_freq2channel(', callback)
+        self.assertRegex(query, r'out:\s+\*len = 0;\s+return -1;')
+
     def test_uci_radio_index_is_explicit_and_bounded(self):
         body = function(self.source, 'nl80211_radio_mask_from_uci')
         self.assertIn('uci_lookup_option(uci_ctx, s, "radio")', body)

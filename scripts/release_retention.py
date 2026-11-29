@@ -68,14 +68,27 @@ def select(pages, system, current, verified_id):
             continue
         built = build_time(tag, legacy)
         if built is not None and published_at(row) < current_publication and built < current_build:
-            older.append(tag)
+            older.append((row['id'], tag, row['published_at']))
     return older
 
 
+def check_candidate(row, release_id, tag, publication):
+    if (not isinstance(row, dict) or type(row.get('id')) is not int or row['id'] != release_id
+            or row.get('tag_name') != tag or row.get('published_at') != publication
+            or row.get('draft') is not False or row.get('prerelease') is not False):
+        raise ValueError('Old release identity or state no longer matches the inventory')
+
+
 if __name__ == '__main__':
-    system, current, release_id = sys.argv[1:]
     try:
-        older = select(json.load(sys.stdin), system, current, int(release_id))
+        data = json.load(sys.stdin)
+        if sys.argv[1] == '--check-candidate':
+            release_id, tag, publication = sys.argv[2:]
+            check_candidate(data, int(release_id), tag, publication)
+        else:
+            system, current, release_id = sys.argv[1:]
+            # All three fields have been validated before emitting shell-readable rows.
+            for old_id, tag, publication in select(data, system, current, int(release_id)):
+                print(old_id, tag, publication, sep='\t')
     except (KeyError, ValueError) as error:
         sys.exit(str(error))
-    print('\n'.join(older))

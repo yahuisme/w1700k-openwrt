@@ -1,0 +1,110 @@
+diff --git a/user/w1700k-patches/tree/package/network/utils/iwinfo/patches/999-fix-txpower-list.patch b/user/w1700k-patches/tree/package/network/utils/iwinfo/patches/999-fix-txpower-list.patch
+index b5dbf78..dc688eb 100644
+--- a/user/w1700k-patches/tree/package/network/utils/iwinfo/patches/999-fix-txpower-list.patch
++++ b/user/w1700k-patches/tree/package/network/utils/iwinfo/patches/999-fix-txpower-list.patch
+@@ -3,26 +3,26 @@ From: Yanghan Ye <yyh94306@gmail.com>
+ Date: Wed, 24 Jun 2026 17:06:39 +0800
+ Subject: [PATCH] iwinfo: fix txpower list from split wiphy dumps
+ 
+-Request split wiphy dumps and match the current frequency when building txpower lists. Fall back to the old channel-based matching if the current frequency cannot be resolved.
++Request split wiphy dumps and match the current frequency when building txpower lists.
++If the frequency is unknown, do not report a limit from an unrelated radio.
+ 
+ Keep the nl80211 conveyor ownership clear: nl80211_send() consumes the message, while the local nla_put_failure path frees it before send.
+ 
+ Signed-off-by: Yanghan Ye <yyh94306@gmail.com>
+ ---
+- iwinfo_nl80211.c | 104 +++++++++++++++++++++++++++++++----------------
+- 1 file changed, 69 insertions(+), 35 deletions(-)
++ iwinfo_nl80211.c | 95 +++++++++++++++++++++++++++++++++-------------------
++ 1 file changed, 60 insertions(+), 35 deletions(-)
+ 
+ diff --git a/iwinfo_nl80211.c b/iwinfo_nl80211.c
+ index 3be2970..6b38528 100644
+ --- a/iwinfo_nl80211.c
+ +++ b/iwinfo_nl80211.c
+-@@ -2526,10 +2526,16 @@ static int nl80211_get_assoclist(const char *ifname, char *buf, int *len)
++@@ -2526,10 +2526,15 @@ static int nl80211_get_assoclist(const char *ifname, char *buf, int *len)
+  	return -1;
+  }
+  
+ +struct nl80211_txpwrlist {
+ +	int freq;
+-+	int channel;
+ +	int dbm_max;
+ +};
+ +
+@@ -31,19 +31,16 @@ index 3be2970..6b38528 100644
+ -	int *dbm_max = arg;
+ -	int ch_cur, ch_cmp, bands_remain, freqs_remain;
+ +	struct nl80211_txpwrlist *txpwrlist = arg;
+-+	int freq_cur, freq_cmp, ch_cur, ch_cmp, bands_remain, freqs_remain;
+++	int freq_cmp, bands_remain, freqs_remain;
+  
+  	struct nlattr **attr = nl80211_parse(msg);
+  	struct nlattr *bands[NL80211_BAND_ATTR_MAX + 1];
+-@@ -2545,29 +2551,39 @@ static int nl80211_get_txpwrlist_cb(struct nl_msg *msg, void *arg)
++@@ -2545,29 +2550,34 @@ static int nl80211_get_txpwrlist_cb(struct nl_msg *msg, void *arg)
+  		[NL80211_FREQUENCY_ATTR_MAX_TX_POWER] = { .type = NLA_U32  },
+  	};
+  
+ -	ch_cur = *dbm_max; /* value int* is initialized with channel by caller */
+ -	*dbm_max = -1;
+-+	freq_cur = txpwrlist->freq;
+-+	ch_cur = txpwrlist->channel;
+-+
+ +	if (!attr[NL80211_ATTR_WIPHY_BANDS])
+ +		return NL_SKIP;
+  
+@@ -67,12 +64,10 @@ index 3be2970..6b38528 100644
+ +				continue;
+ +
+ +			freq_cmp = nla_get_u32(freqs[NL80211_FREQUENCY_ATTR_FREQ]);
+-+			ch_cmp = nl80211_freq2channel(freq_cmp);
+  
+ -			if ((!ch_cur || (ch_cmp == ch_cur)) &&
+ -			    freqs[NL80211_FREQUENCY_ATTR_MAX_TX_POWER])
+-+			if ((freq_cur && freq_cmp == freq_cur) ||
+-+			    (!freq_cur && (!ch_cur || ch_cmp == ch_cur)))
+++			if (freq_cmp == txpwrlist->freq)
+  			{
+ -				*dbm_max = (int)(0.01 * nla_get_u32(
+ -					freqs[NL80211_FREQUENCY_ATTR_MAX_TX_POWER]));
+@@ -84,7 +79,7 @@ index 3be2970..6b38528 100644
+  			}
+  		}
+  	}
+-@@ -2577,41 +2593,59 @@ static int nl80211_get_txpwrlist_cb(struct nl_msg *msg, void *arg)
++@@ -2577,41 +2587,56 @@ static int nl80211_get_txpwrlist_cb(struct nl_msg *msg, void *arg)
+  
+  static int nl80211_get_txpwrlist(const char *ifname, char *buf, int *len)
+  {
+@@ -93,24 +88,21 @@ index 3be2970..6b38528 100644
+ +	struct nl80211_msg_conveyor *cv;
+ +	struct nl80211_txpwrlist txpwrlist = {
+ +		.freq = 0,
+-+		.channel = 0,
+ +		.dbm_max = -1,
+ +	};
+-+	uint32_t features = nl80211_get_protocol_features(ifname);
+++	uint32_t features;
+ +	int dbm_cur, dbm_cnt;
+ +	int flags;
+  	struct iwinfo_txpwrlist_entry entry;
+  
+ -	if (nl80211_get_channel(ifname, &ch_cur))
+ -		ch_cur = 0;
+-+	if (nl80211_get_frequency(ifname, &txpwrlist.freq)) {
+-+		txpwrlist.freq = 0;
+-+		if (nl80211_get_channel(ifname, &txpwrlist.channel))
+-+			txpwrlist.channel = 0;
+-+	}
+++	if (nl80211_get_frequency(ifname, &txpwrlist.freq) || txpwrlist.freq <= 0)
+++		goto out;
+  
+ -	/* initialize the value pointer with channel for callback */
+ -	dbm_max = ch_cur;
+++	features = nl80211_get_protocol_features(ifname);
+ +	flags = features & NL80211_PROTOCOL_FEATURE_SPLIT_WIPHY_DUMP ? NLM_F_DUMP : 0;
+ +	cv = nl80211_msg(ifname, NL80211_CMD_GET_WIPHY, flags);
+ +	if (!cv)

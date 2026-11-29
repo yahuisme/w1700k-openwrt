@@ -13,7 +13,7 @@ class FeedProvenanceTests(unittest.TestCase):
     def test_configured_feed_cannot_be_silently_omitted(self):
         fixture = test_record_contract.RecordContract()
         for config in ('feeds.conf', 'feeds.conf.default'):
-            for fault in ('missing-directory', 'missing-git', 'missing-origin'):
+            for fault in ('missing-directory', 'missing-git', 'invalid-git-directory', 'missing-origin'):
                 with self.subTest(config=config, fault=fault), tempfile.TemporaryDirectory() as tmp:
                     base = Path(tmp)
                     fixture.fixture(base)
@@ -23,6 +23,8 @@ class FeedProvenanceTests(unittest.TestCase):
                     luci = base / 'feeds/luci'
                     if fault == 'missing-git':
                         luci.mkdir()
+                    elif fault == 'invalid-git-directory':
+                        (luci / '.git').mkdir(parents=True)
                     elif fault == 'missing-origin':
                         shutil.copytree(base / 'feeds/packages', luci)
                         subprocess.run(['git', '-C', str(luci), 'remote', 'remove', 'origin'], check=True)

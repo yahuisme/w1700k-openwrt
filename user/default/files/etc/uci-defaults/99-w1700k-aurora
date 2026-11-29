@@ -6,9 +6,10 @@
 
 LIVE=/tmp/.uci/aurora
 RETRY=/etc/.w1700k-aurora-retry
+ORIGIN=/etc/.w1700k-aurora-origin
 retire_aurora() {
     # Persist the commit and script removal before dropping the retry guard.
-    sync && rm -f /etc/uci-defaults/99-w1700k-aurora && sync && rm -rf "$RETRY"
+    sync && rm -f /etc/uci-defaults/99-w1700k-aurora && sync && rm -rf "$RETRY" "$ORIGIN"
 }
 if [ -d "$RETRY" ]; then
     BEFORE="$(cat "$RETRY/sha256")" && CURRENT="$(sha256sum < /etc/config/aurora)" || exit 1
@@ -22,8 +23,41 @@ if [ -d "$RETRY" ]; then
     exit $?
 fi
 
+effective_hash() {
+    # The package's earlier initialization can be committed by native boot.
+    EXPORT="$(uci -q -N export aurora)" || return 1
+    printf '%s\n' "$EXPORT" | sha256sum
+}
+if [ -d "$ORIGIN" ]; then
+    if ! { [ -f "$ORIGIN/ready" ] && [ ! -s "$LIVE" ] &&
+        { if [ -f "$ORIGIN/effective" ]; then
+            BEFORE="$(cat "$ORIGIN/effective")" && CURRENT="$(effective_hash)"
+          else
+            BEFORE="$(cat "$ORIGIN/sha256")" && CURRENT="$(sha256sum < /etc/config/aurora)"
+          fi; } && [ "$BEFORE" = "$CURRENT" ]; }; then
+        echo 'W1700K Aurora defaults: configuration changed or could not be verified; skipping unapplied defaults; configure manually' >&2
+        retire_aurora
+        exit $?
+    fi
+fi
 # Do not create or reset an unknown schema; retry once Aurora is initialized.
 [ "$(uci -q get aurora.theme)" = 'aurora' ] || exit 1
+if [ ! -d "$ORIGIN" ]; then
+    if ! mkdir "$ORIGIN"; then
+        echo 'W1700K Aurora defaults: could not record initial configuration; skipping unapplied defaults; configure manually' >&2
+        rm -f /etc/uci-defaults/99-w1700k-aurora && sync
+        exit $?
+    fi
+    sync || exit 1
+    ORIGINAL="$(sha256sum < /etc/config/aurora)" || exit 1
+    printf '%s\n' "$ORIGINAL" > "$ORIGIN/sha256" || exit 1
+    if [ -s "$LIVE" ]; then
+        effective_hash > "$ORIGIN/effective" || exit 1
+    fi
+    sync && : > "$ORIGIN/ready" && sync || exit 1
+else
+    ORIGINAL="$(sha256sum < /etc/config/aurora)" || exit 1
+fi
 
 # Boot commits even when a defaults script fails. Like the main defaults,
 # stage changes privately with -P, which still reads earlier defaults' deltas.
@@ -54,7 +88,7 @@ commit_aurora() {
 }
 prepare_retry() {
     PENDING="$(mktemp -d /etc/.w1700k-aurora.XXXXXX)" || return 1
-    sha256sum < /etc/config/aurora > "$PENDING/sha256" || return 1
+    printf '%s\n' "$ORIGINAL" > "$PENDING/sha256" || return 1
     cp "$1" "$PENDING/aurora" || return 1
     # Flush the journal data before making its directory name visible on UBIFS.
     sync && mv -T "$PENDING" "$RETRY" && sync
@@ -75,7 +109,8 @@ if [ ! -s "$STAGE/aurora" ]; then
         commit_aurora
         exit $?
     fi
-    exit 0
+    retire_aurora
+    exit $?
 fi
 
 # Only one UCI package is touched, so a single rename publishes both changes

@@ -15,12 +15,27 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'user/default/files/etc/uci-defaults/99-w1700k-defaults'
-SYNC_STUB = '#!/bin/sh\nprintf "sync\\n" >> /journal-order\n'
+SYNC_STUB = '''#!/bin/sh
+if [ "$FAULT" = origin-sync ] && [ -s /journal-order ] && [ ! -e /fault-events ]; then
+    echo "$FAULT" > /fault-events
+    exit 1
+fi
+printf "sync\\n" >> /journal-order
+'''
+MKDIR_STUB = '''#!/bin/sh
+case "$FAULT:$1" in
+    origin-mkdir:/etc/.w1700k-*-origin)
+        echo "$FAULT" > /fault-events
+        exit 1;;
+esac
+exec /bin/busybox mkdir "$@"
+'''
 RECORD_JOURNAL_RENAME = '''case "$*" in
     '-T /etc/.w1700k-'*'-retry') printf 'journal\\n' >> /journal-order;;
     *' /tmp/.uci'|*' /tmp/.uci/aurora') printf 'live\\n' >> /journal-order;;
 esac
 '''
+JOURNAL_ORDER = ['sync', 'sync', 'sync', 'sync', 'journal', 'sync', 'live']
 CALLER = '''uci_apply_defaults() {
  . /lib/functions/system.sh
  cd /etc/uci-defaults || return 0
@@ -40,7 +55,7 @@ CALLER = '''uci_apply_defaults() {
 class DefaultsCleanup(unittest.TestCase):
     def run_boot(self, bands=('2g', '5g', '6g'), fault='', marker=None, anonymous=False,
                  reapply=False, operator_reboot=False, restore_radios=False, extra_band=None,
-                 edit_failed_package=False, interrupt_retirement=False):
+                 edit_failed_package=False, interrupt_retirement=False, early_reboot=None):
         self.assertEqual(os.geteuid(), 0, 'isolated chroot requires root')
         uci = os.environ.get('DEFAULTS_UCI') or shutil.which('uci')
         self.assertTrue(uci, 'source /opt/test-tools/env.sh (native UCI required)')
@@ -65,6 +80,9 @@ class DefaultsCleanup(unittest.TestCase):
             (root / 'bin/sync').unlink()
             (root / 'bin/sync').write_text(SYNC_STUB)
             (root / 'bin/sync').chmod(0o755)
+            (root / 'bin/mkdir').unlink()
+            (root / 'bin/mkdir').write_text(MKDIR_STUB)
+            (root / 'bin/mkdir').chmod(0o755)
             (root / 'dev/null').touch()
             (root / 'lib/functions/system.sh').touch()
             (root / 'sbin/uci').write_text('''#!/bin/sh
@@ -180,8 +198,8 @@ esac
             (root / 'calls').write_text('')
             result = sh('. /boot-caller')
             if not fault and not marker:
-                self.assertEqual((root / 'journal-order').read_text().splitlines()[:4],
-                                 ['sync', 'journal', 'sync', 'live'])
+                self.assertEqual((root / 'journal-order').read_text().splitlines()[:len(JOURNAL_ORDER)],
+                                 JOURNAL_ORDER)
             fault_events = (root / 'fault-events').read_text().splitlines() if (root / 'fault-events').exists() else []
             if fault.startswith(('signal-before-publish-', 'signal-after-publish-')) or fault == 'nonzero-after-publish':
                 self.assertEqual(fault_events, [fault], 'the actual rename boundary must be reached')
@@ -197,6 +215,51 @@ esac
                        for p in leftovers if (p / 'previous/system').is_file()}
             pending = sh('uci changes').stdout
             operator_after = None
+            if early_reboot is not None:
+                self.assertEqual(retained, bool(fault and fault != 'origin-mkdir'), calls)
+                if fault:
+                    self.assertEqual(after, before, calls)
+                    self.assertEqual(pending, '')
+                if fault == 'origin-sync':
+                    self.assertEqual(fault_events, [fault])
+                    self.assertEqual(calls, ['-q -N export system', 'commit'],
+                                     'private UCI must wait for a durable snapshot')
+                if fault == 'origin-mkdir':
+                    self.assertEqual(fault_events, [fault])
+                    self.assertEqual(calls, ['commit'])
+                    self.assertIn('could not record initial configuration', result.stderr)
+                env['FAULT'] = ''
+                shutil.rmtree(root / 'tmp/.uci')
+                (root / 'tmp/.uci').mkdir()
+                if early_reboot == 'committed':
+                    iface = 'operator' if fault else 'wifinet2g'
+                    edit = sh(f"uci set network.lan.ipaddr='192.0.2.9' && uci commit network && "
+                              f"uci set wireless.{iface}.ssid='operator-after-boot' && uci commit wireless")
+                    self.assertEqual(edit.returncode, 0, edit.stderr)
+                if early_reboot == 'live':
+                    edit = sh("uci set wireless.operator.ssid='operator-after-boot'")
+                    self.assertEqual(edit.returncode, 0, edit.stderr)
+                    self.assertIn('operator-after-boot', sh('uci changes').stdout)
+                saved = sh('uci export').stdout
+                again = sh('. /boot-caller')
+                self.assertEqual(again.returncode, 0, again.stderr)
+                current = sh('uci export').stdout
+                if early_reboot == 'unchanged':
+                    self.assertIn("list ipaddr '192.168.8.1/24'", current)
+                    self.assertIn("option ssid 'W1700K'", current)
+                    self.assertIn("option description 'earlier-default'", current)
+                elif early_reboot == 'incomplete':
+                    self.assertEqual(current, saved)
+                    self.assertIn('could not be verified', again.stderr)
+                else:
+                    self.assertIn('operator-after-boot', current)
+                    self.assertEqual(current, saved,
+                                     'early retry must not replace later committed or live configuration')
+                    if retained:
+                        self.assertIn('skipping', again.stderr)
+                self.assertFalse(script.exists())
+                self.assertFalse((root / 'etc/.w1700k-defaults-origin').exists())
+                return
             if fault == 'commit-network':
                 self.assertTrue(retained, calls)
                 self.assertIn('commit network', calls)
@@ -304,6 +367,13 @@ esac
                 self.assertTrue(retained, (result.stderr, calls))
                 self.assertEqual(after, before, calls)
                 self.assertEqual(pending, '')
+
+    def test_early_failure_retries_only_untouched_configuration(self):
+        for fault, state in (('', 'committed'), ('ipaddr', 'committed'), ('ipaddr', 'unchanged'),
+                             ('publish', 'committed'), ('publish', 'unchanged'), ('ipaddr', 'live'),
+                             ('origin-sync', 'incomplete'), ('origin-mkdir', 'committed')):
+            with self.subTest(fault=fault, state=state):
+                self.run_boot(fault=fault, early_reboot=state)
 
     def test_failed_package_commit_retains_defaults_for_retry(self):
         for edited in (False, True):

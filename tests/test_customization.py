@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_defaults_cleanup import CALLER, RECORD_JOURNAL_RENAME, SYNC_STUB
+from test_defaults_cleanup import CALLER, JOURNAL_ORDER, MKDIR_STUB, RECORD_JOURNAL_RENAME, SYNC_STUB
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = ROOT / 'user/default/files/etc/uci-defaults'
@@ -18,7 +18,8 @@ RADIUS = 'aurora.theme.struct_radius_base'
 
 class AuroraDefaultsTests(unittest.TestCase):
     def run_boot(self, *, retained=None, section='aurora', fault='', main=False, already=False,
-                 edit_after_failure=False, interrupt_retirement=False):
+                 edit_after_failure=False, interrupt_retirement=False, early_reboot=None,
+                 initialize_later=False):
         self.assertEqual(os.geteuid(), 0, 'isolated chroot requires root')
         uci = os.environ.get('DEFAULTS_UCI') or shutil.which('uci')
         if not uci:
@@ -35,12 +36,13 @@ class AuroraDefaultsTests(unittest.TestCase):
                         target = root / token.lstrip('/')
                         target.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(token, target)
-            for applet in ('sh', 'ls', 'basename', 'rm', 'sed', 'mktemp', 'mkdir', 'cp', 'cat', 'ln', 'sha256sum'):
+            for applet in ('sh', 'ls', 'basename', 'rm', 'sed', 'mktemp', 'cp', 'cat', 'ln', 'sha256sum'):
                 (root / 'bin' / applet).symlink_to('busybox')
             for name in ('dev/null', 'lib/functions/system.sh'):
                 (root / name).touch()
             for name, text in {
                 'bin/sync': SYNC_STUB,
+                'bin/mkdir': MKDIR_STUB,
                 'bin/mv': '#!/bin/sh\n' + RECORD_JOURNAL_RENAME + '''if [ "$3" = /tmp/.uci/aurora ]; then
     case "$FAULT" in
         publish|missing-source)
@@ -131,11 +133,45 @@ exec /sbin/uci-real "$@"
             before = sh('/sbin/uci-real show')
             sh('. /boot-caller')
             if not retained and not fault and section == 'aurora' and not already:
-                self.assertEqual((root / 'journal-order').read_text().splitlines()[:4],
-                                 ['sync', 'journal', 'sync', 'live'])
+                self.assertEqual((root / 'journal-order').read_text().splitlines()[:len(JOURNAL_ORDER)],
+                                 JOURNAL_ORDER)
             after = sh('/sbin/uci-real show')
             calls = (root / 'calls').read_text().splitlines()
             exists = (scripts / AURORA).exists()
+            if initialize_later:
+                self.assertTrue(exists, calls)
+                self.assertEqual(after, before)
+                sh("uci set aurora.theme=aurora && uci commit aurora")
+                sh('. /boot-caller')
+                self.assertEqual(sh(f'uci get {RADIUS}').strip(), '0.125rem')
+                self.assertFalse((scripts / AURORA).exists())
+                return
+            if early_reboot is not None:
+                self.assertEqual(exists, bool(fault and fault != 'origin-mkdir'), calls)
+                if fault:
+                    self.assertEqual(after, before)
+                    events = 'fault-events' if fault in ('origin-sync', 'origin-mkdir') else 'faults'
+                    self.assertEqual((root / events).read_text().splitlines(), [fault])
+                if fault == 'origin-sync':
+                    self.assertEqual(calls, ['-q get aurora.theme', '-q -N export aurora', 'commit'])
+                if fault == 'origin-mkdir':
+                    self.assertEqual(calls, ['-q get aurora.theme', 'commit'])
+                shutil.rmtree(root / 'tmp/.uci')
+                (root / 'tmp/.uci').mkdir()
+                env['FAULT'] = ''
+                if early_reboot in ('committed', 'live'):
+                    sh(f"uci set {RADIUS}='0.75rem'")
+                    if early_reboot == 'committed':
+                        sh('uci commit aurora')
+                    else:
+                        self.assertIn('0.75rem', sh('uci changes aurora'))
+                sh('. /boot-caller')
+                radius = {'unchanged': '0.125rem', 'incomplete': '0.5rem'}.get(early_reboot, '0.75rem')
+                self.assertEqual(sh(f'uci get {RADIUS}').strip(), radius)
+                self.assertEqual(sh('uci get aurora.theme.toolbar_enabled').strip(), '0')
+                self.assertFalse((scripts / AURORA).exists())
+                self.assertFalse((root / 'etc/.w1700k-aurora-origin').exists())
+                return
             if fault == 'commit-aurora':
                 self.assertTrue(exists, calls)
                 self.assertIn('commit aurora', calls)
@@ -203,6 +239,16 @@ exec /sbin/uci-real "$@"
                 before, after, _, exists = self.run_boot(fault=key)
                 self.assertEqual(after, before)
                 self.assertTrue(exists)
+
+    def test_early_failure_retries_only_untouched_aurora(self):
+        for fault, state in (('', 'committed'), (RADIUS, 'committed'), (RADIUS, 'unchanged'),
+                             ('publish', 'committed'), ('publish', 'unchanged'), (RADIUS, 'live'),
+                             ('origin-sync', 'incomplete'), ('origin-mkdir', 'committed')):
+            with self.subTest(fault=fault, state=state):
+                self.run_boot(fault=fault, early_reboot=state)
+
+    def test_uninitialized_aurora_can_initialize_on_later_boot(self):
+        self.run_boot(section='', initialize_later=True)
 
     def test_failed_aurora_commit_retains_defaults_for_retry(self):
         for edited in (False, True):

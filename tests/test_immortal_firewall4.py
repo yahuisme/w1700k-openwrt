@@ -1,4 +1,5 @@
 """Replay the selected ImmortalWrt FullCone patch against exact upstream sources."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -7,35 +8,47 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+SYSTEM = json.loads((ROOT / 'user/default/build.json').read_text())['system']
 PATCH = 'package/network/config/firewall4/patches/001-firewall4-add-support-for-fullcone-nat.patch'
 START = '# Refresh the ImmortalWrt FullCone patch for firewall4 3722eadc.\n'
 END = '# End firewall4 patch refresh.\n'
 
 
-class ImmortalFirewall4(unittest.TestCase):
-    def materialize(self, root, system):
-        for folder in ('user', 'installer', 'scripts'):
-            shutil.copytree(ROOT / folder, root / folder)
-        subprocess.run(['/usr/bin/python3', 'scripts/select_distribution.py', system],
-                       cwd=root, check=True)
-        return (root / 'user/default/custom.sh').read_text()
+def assert_selection(test, custom, system):
+    test.assertEqual(custom.count(START), int(system == 'immortalwrt'))
+    test.assertEqual(custom.count(END), int(system == 'immortalwrt'))
+    if system == 'immortalwrt':
+        test.assertIn('"$DK_USER/immortalwrt/firewall4-fullcone.patch"', custom)
 
+
+class PristineFullConeSelection(unittest.TestCase):
+    """Cross-distribution selector coverage belongs to the pristine group."""
+
+    @unittest.skipUnless(SYSTEM == 'openwrt', 'cross-distribution selector requires a pristine checkout')
     def test_refresh_is_selected_only_for_immortalwrt(self):
         for system in ('openwrt', 'immortalwrt'):
             with self.subTest(system=system), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                custom = self.materialize(root, system)
-                self.assertEqual(custom.count(START), int(system == 'immortalwrt'))
-                self.assertEqual(custom.count(END), int(system == 'immortalwrt'))
-                if system == 'immortalwrt':
-                    self.assertIn('"$DK_USER/immortalwrt/firewall4-fullcone.patch"', custom)
+                assert_selection(self, materialize(Path(tmp), system), system)
+
+
+def materialize(root, system):
+    for folder in ('user', 'installer', 'scripts'):
+        shutil.copytree(ROOT / folder, root / folder)
+    subprocess.run(['/usr/bin/python3', 'scripts/select_distribution.py', system],
+                   cwd=root, check=True)
+    return (root / 'user/default/custom.sh').read_text()
+
+
+class ImmortalFirewall4(unittest.TestCase):
+    def test_refresh_matches_materialized_profile(self):
+        assert_selection(self, (ROOT / 'user/default/custom.sh').read_text(), SYSTEM)
 
     @unittest.skipUnless(os.environ.get('FIREWALL4_SOURCE'),
                          'set FIREWALL4_SOURCE to exact firewall4 3722eadc source')
     def test_selected_refresh_applies_without_fuzz_and_preserves_fullcone(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            custom = self.materialize(root, 'immortalwrt')
+            custom = materialize(root, 'immortalwrt')
             self.assertIn(START, custom)
             refresh = custom[custom.index(START):custom.index(END) + len(END)]
             tree = root / 'firewall4'

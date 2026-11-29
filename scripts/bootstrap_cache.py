@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exact early tools/ccache bootstrap cache; never a post-world host cache."""
+import gzip
 import hashlib
 import json
 import os
@@ -247,7 +248,7 @@ def _link_chain(resolved, members, root, seen):
 def validate_archive(archive, root):
     """Validate all headers before extraction; never follow archive link parents."""
     members = {}
-    with tarfile.open(archive, 'r:gz') as tf:
+    with gzip.GzipFile(archive, 'rb') as stream, tarfile.open(fileobj=stream, mode='r:') as tf:
         for entry in tf:
             name = entry.name.rstrip('/')
             if (not allowed(name) or Path(name).is_absolute()
@@ -259,6 +260,9 @@ def validate_archive(archive, root):
             if entry.mode & 0o7000:
                 raise ValueError('privileged archive mode: ' + name)
             members[name] = entry
+        # Tar may stop before the gzip trailer; finish verifying CRC and length.
+        while stream.read(1024 * 1024):
+            pass
     for name, entry in members.items():
         parent = Path(name).parent
         while str(parent) != '.':

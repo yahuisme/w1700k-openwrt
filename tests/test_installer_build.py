@@ -1,5 +1,6 @@
 """Exercise two native lean image passes without compiling or invoking real make."""
 from contextlib import ExitStack
+import errno
 import hashlib
 import importlib.util
 import json
@@ -50,7 +51,7 @@ def write_installed(root, names):
 
 
 class InstallerBuild(unittest.TestCase):
-    def exercise(self, fail=None, dns='dnsmasq-full'):
+    def exercise(self, fail=None, dns='dnsmasq-full', outer_copies=None):
         script = ROOT / 'scripts/build_installer.py'
         self.assertTrue(script.is_file(), 'missing native incremental installer assembly')
         spec = importlib.util.spec_from_file_location('isolated_build_installer', script)
@@ -91,6 +92,9 @@ class InstallerBuild(unittest.TestCase):
             names = [prefix + suffix + '.itb' for suffix in
                      ('squashfs-sysupgrade', 'initramfs-recovery', 'chainload-uboot')]
             upgrade, recovery, chain = names
+            backing_bin = Path(tmp) / 'mounted-bin'
+            backing_bin.mkdir()
+            (source / 'bin').symlink_to(backing_bin, target_is_directory=True)
             directory = source / 'bin/targets' / profile['target']
             directory.mkdir(parents=True)
             for name in names:
@@ -149,6 +153,21 @@ class InstallerBuild(unittest.TestCase):
                     raise OSError("injected restore failure: " + str(path))
                 return real_write(path, data)
             calls, seed_sets, frozen = [], [], {}
+            copied_outer = []
+            original_copy2 = shutil.copy2
+
+            def copy2(a, b, *args, **kwargs):
+                if Path(a).read_bytes() == OUTER_INSTALLER:
+                    copied_outer.append((Path(a), Path(b)))
+                return original_copy2(a, b, *args, **kwargs)
+
+            def stage_rename(path, target):
+                if path == directory / recovery and Path(target).name == output:
+                    if outer_copies == 1:
+                        raise OSError(errno.EXDEV, 'injected cross-device rename')
+                    if fail == 'stage-rename-error':
+                        raise OSError(errno.EIO, 'injected staging rename failure')
+                return rename(path, target)
 
             def restore_copy(a, b, *args, **kwargs):
                 if fail == 'restore-failure' and calls and len(calls) == 6 and Path(a).name == 'formal-target':
@@ -248,11 +267,12 @@ class InstallerBuild(unittest.TestCase):
                  patch.object(helper, 'verify_metadata') as metadata_check, \
                  patch.object(helper, 'print', create=True) as printed, \
                  patch.object(helper, 'verify_embedded') as embedded_check, \
-                 patch.object(Path, 'rename', rename), \
+                 patch.object(Path, 'rename', stage_rename), \
                  patch.object(Path, 'replace', replace), \
                  patch.object(Path, 'write_text', write_text), \
                  patch.object(Path, 'write_bytes', write), \
                  patch.object(helper.shutil, 'copytree', side_effect=restore_copy), \
+                 patch.object(helper.shutil, 'copy2', side_effect=copy2), \
                  patch.object(helper.subprocess, 'check_output', return_value=SOURCE_COMMIT + '\n') as source_check, \
                  patch.object(helper.subprocess, 'run', side_effect=run):
                 errors = {
@@ -268,6 +288,7 @@ class InstallerBuild(unittest.TestCase):
                     'rename-interrupt': (KeyboardInterrupt, 'rename failure'),
                     'output-proof-interrupt': (KeyboardInterrupt, 'output proof interruption'),
                     'output-rename-interrupt': (KeyboardInterrupt, 'output rename interruption'),
+                    'stage-rename-error': (OSError, 'staging rename failure'),
                     'fit-corrupt': (ValueError, 'FIT mismatch'),
                     'metadata-corrupt': (ValueError, 'metadata mismatch'),
                     'inner-build-failure': (subprocess.CalledProcessError, None),
@@ -314,9 +335,10 @@ class InstallerBuild(unittest.TestCase):
                     self.assertEqual(len(calls), 6)
                     self.assertEqual(seed_sets[0], seed_sets[1])
                     metadata_check.assert_called()
-                    self.assertGreaterEqual(fit_check.call_count, 4)
-                    self.assertEqual(fit_check.call_args.kwargs['kind'], 'installer')
+                    self.assertEqual(fit_check.call_count, 4)
+                    self.assertEqual(fit_check.call_args.kwargs['kind'], 'recovery')
                     embedded_check.assert_called_once()
+                    self.assertEqual(embedded_check.call_args.args[0], directory / recovery)
                     self.assertEqual(embedded_check.call_args.args[1], frozen,
                                      'all five digests must be frozen before the outer make')
                     self.assertEqual(frozen['installer/' + upgrade], digest(original[upgrade][0]))
@@ -343,6 +365,10 @@ class InstallerBuild(unittest.TestCase):
             self.assertEqual((source / '.external-packages/provenance.json').read_text(), '{"frozen":true}')
             self.assertEqual((source / '.config').read_bytes(), original_config)
             self.assertEqual(tree_bytes(source / 'files'), formal_overlay)
+            self.assertEqual((source / 'bin').readlink(), backing_bin)
+            self.assertFalse(list(directory.parent.glob('.installer-publish-*')))
+            if outer_copies is not None:
+                self.assertEqual(len(copied_outer), outer_copies, copied_outer)
             if fail in ('rename-before', 'rename-error', 'rename-interrupt'):
                 self.assertTrue(os.path.samefile(directory / upgrade, target_handle.fileno()),
                                 'an untouched formal target must not be deleted and recopied')
@@ -383,6 +409,12 @@ class InstallerBuild(unittest.TestCase):
         for dns in ('dnsmasq', 'dnsmasq-full'):
             with self.subTest(dns=dns):
                 self.exercise(dns=dns)
+
+    def test_stages_outer_once_only_when_rename_crosses_filesystems(self):
+        for copies in (0, 1):
+            with self.subTest(copies=copies):
+                self.exercise(outer_copies=copies)
+        self.exercise('stage-rename-error', outer_copies=0)
 
     def test_native_failure_at_either_pass_restores_formal_inputs(self):
         for fail in ('inner-build-failure', 'outer-build-failure'):

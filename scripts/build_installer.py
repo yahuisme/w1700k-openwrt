@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Reassemble the native recovery with this build's frozen installation payload."""
+import errno
 import hashlib
 import json
 import os
@@ -114,6 +115,7 @@ def build(source, installer, profile):
     # directory may be below a bind mount; never rename that mount itself.
     work = Path(tempfile.mkdtemp(prefix='.installer-', dir=source))
     restored = True
+    publish = None
     try:
         metadata = work / 'metadata.json'
         subprocess.run([str(source / 'staging_dir/host/bin/fwtool'), '-i', str(metadata),
@@ -191,9 +193,16 @@ def build(source, installer, profile):
             outer = native(directory, recovery)
             if outer['digest'] == inner['digest']:
                 raise ValueError('Native recovery was not regenerated with installer payload')
-            verify_fit(directory / recovery, kind='installer')
             verify_embedded(directory / recovery, frozen)
-            shutil.copy2(directory / recovery, work / output)
+            # Stay beneath the output mount but outside the tree restored below.
+            publish = tempfile.TemporaryDirectory(prefix='.installer-publish-', dir=directory.parent)
+            staged_image = Path(publish.name) / output
+            try:
+                (directory / recovery).rename(staged_image)
+            except OSError as error:
+                if error.errno != errno.EXDEV:
+                    raise
+                shutil.copy2(directory / recovery, staged_image)
             proof = dict(version=1, images=[dict(outer, name=output)],
                          payload=payload, recovery=inner, recovery_packages=seeds,
                          source=subprocess.check_output(['git', '-C', str(source), 'rev-parse',
@@ -234,25 +243,25 @@ def build(source, installer, profile):
             if errors:
                 raise OSError('Formal build restoration failed: ' + '; '.join(errors))
             restored = True
-        # Stage on the outputs' filesystem, which may differ from work's.
         # The proof is the commit marker; never leave a partial proof or
         # publish it before the complete image is in place.
-        with tempfile.TemporaryDirectory(prefix='.installer-publish-', dir=directory) as publish:
-            staged_image = Path(publish) / output
-            staged_proof = Path(publish) / proof_path.name
-            shutil.copy2(work / output, staged_image)
-            staged_proof.write_text(json.dumps(proof, indent=2) + '\n')
-            try:
-                staged_image.replace(image_path)
-                staged_proof.replace(proof_path)
-            finally:
-                if not proof_path.exists():
-                    image_path.unlink(missing_ok=True)
+        staged_proof = Path(publish.name) / proof_path.name
+        staged_proof.write_text(json.dumps(proof, indent=2) + '\n')
+        try:
+            staged_image.replace(image_path)
+            staged_proof.replace(proof_path)
+        finally:
+            if not proof_path.exists():
+                image_path.unlink(missing_ok=True)
     finally:
-        if restored:
-            shutil.rmtree(work)
-        else:
-            print('Formal build backup retained: ' + str(work), file=sys.stderr)
+        try:
+            if publish is not None:
+                publish.cleanup()
+        finally:
+            if restored:
+                shutil.rmtree(work)
+            else:
+                print('Formal build backup retained: ' + str(work), file=sys.stderr)
 
 
 if __name__ == '__main__':

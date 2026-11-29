@@ -142,15 +142,15 @@ class DownloadCacheTests(unittest.TestCase):
         self.assertTrue(self.dl.is_dir())
         self.assertEqual(list(self.dl.iterdir()), [])
 
-    def test_prepare_unrecordable_state_leaves_cold_input_and_no_save(self):
+    def test_prepare_unrecordable_state_preserves_healthy_input_and_disables_save(self):
         source = self.dl / 'source.tar'
         source.write_bytes(b'warm input')
         self.state.mkdir()  # Real state-write collision, independent of root privileges.
         result = subprocess.run([sys.executable, str(HELPER), 'prepare', str(self.dl), str(self.state)],
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('snapshot unavailable', result.stderr)
-        self.assertEqual(list(self.dl.iterdir()), [])
+        self.assertEqual(source.read_bytes(), b'warm input')
+        self.assertIn('baseline unavailable; save disabled', result.stderr)
         source.write_bytes(b'new upstream download')
         self.assertEqual(self.run_helper('check', ''), 'save=false')
 

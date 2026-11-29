@@ -8,6 +8,8 @@
 
 本教程只适用于使用 128 KiB 擦除块、2 KiB 页的 NAND。若设备使用 256 KiB 擦除块、4 KiB 页，或无法确认 NAND 规格，请先停止，不要写入 Chainloader。
 
+以本机的串口启动日志或对应 NAND 芯片的数据手册核对规格；仅凭 W1700K 型号不能确认。
+
 - Windows 电脑、网线、3.3V USB-TTL
 - [PuTTY 中文版](https://github.com/larryli/putty)：串口终端
 - [Tftpd64 官方下载](https://github.com/PJO2/tftpd64/releases/)：TFTP 服务
@@ -98,7 +100,7 @@ setenv serverip 192.168.1.10 ; setenv ipaddr 192.168.1.1 ; tftpboot 0x89000000 i
 
 无论以前是否刷过，均逐行执行。**每步确认成功后再继续；如有报错，停在原厂 U-Boot，不要重启，保留串口日志。**
 
-确认 Chainloader 写入成功后才执行 `saveenv`，避免过早保存指向未写好镜像的启动命令。确认 `saveenv` 成功后再重启。
+确认 Chainloader 写入成功后才执行 `saveenv`，避免过早保存指向未写好镜像的启动命令。确认 `saveenv` 成功、Tftpd64 正在运行且目录中有 Installer，再重启。
 
 ```text
 setenv one flash read 0x600000 0x100000 \$loadaddr
@@ -112,13 +114,13 @@ reset
 
 ### 启动 Installer
 
-重启后进入 Chainloader 菜单。
-
-确认 Tftpd64 正在运行且目录中有 Installer，再选择：
+Chainloader 菜单出现后，默认只有约 3 秒；立即用方向键选中下列项目，再按 Enter：
 
 ```text
 Boot installer via TFTP.
 ```
+
+错过倒计时可能会启动原有系统；重新开机进入 Chainloader 菜单即可，不用重复写入 Chainloader。
 
 在 Tftpd64 核对请求名，默认是 `immortalwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-installer.itb`。如仍请求旧名称，把本次下载的 Installer 复制一份并改成请求名，再选一次菜单；不要使用之前下载的文件。
 

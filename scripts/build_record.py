@@ -92,6 +92,10 @@ def collect(source, destination):
 
     def revision(label, path):
         try:
+            top = subprocess.check_output(['git', '-C', str(path), 'rev-parse', '--show-toplevel'],
+                                          text=True).rstrip('\n')
+            if Path(top) != path.resolve():
+                raise ValueError('not a separate Git checkout')
             sha = subprocess.check_output(['git', '-C', str(path), 'rev-parse', '--verify', 'HEAD'], text=True).strip()
             url = subprocess.check_output(['git', '-C', str(path), 'remote', 'get-url', 'origin'], text=True).strip()
             if not re.fullmatch(r'[0-9a-f]{40}', sha) or not url:

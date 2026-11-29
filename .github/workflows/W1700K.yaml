@@ -110,6 +110,9 @@ jobs:
           printf "Source %s/%s: %s\n" "$REPO_URL" "$REPO_BRANCH" "$revision"
           for feed in feeds/*; do
             [ -e "$feed/.git" ] || continue
+            feed_root=$(git -C "$feed" rev-parse --show-toplevel)
+            feed_path=$(realpath -- "$feed")
+            [[ "$feed_root" = "$feed_path" ]] || { echo "::error::Invalid feed checkout: $feed"; exit 1; }
             revision=$(git -C "$feed" rev-parse --verify HEAD)
             printf "Feed %s: %s\n" "${feed##*/}" "$revision"
           done
@@ -357,7 +360,7 @@ jobs:
         if-no-files-found: error
 
     - name: Publish firmware and prune releases
-      if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+      if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.stage.outcome == 'success' }}
       env:
         GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
       run: |

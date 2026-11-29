@@ -13,6 +13,9 @@ from test_cache_helper import GH, entry
 from record_fixture import prepare, READBACK
 
 
+PUBLISH_GATE = "${{ !cancelled() && github.ref == 'refs/heads/main' && steps.stage.outcome == 'success' }}"
+
+
 def release_deletes(calls):
     return [call for call in calls if call[:2] == ['release', 'delete'] or call[0] == 'api' and 'DELETE' in call]
 
@@ -35,13 +38,13 @@ class PublishOrderTests(unittest.TestCase):
         cache_tail = STEPS[STEPS.index(step('Prepare build caches')):
                            STEPS.index(step('Prune old download caches')) + 1]
         self.assertEqual(stage.get('id'), 'stage')
-        self.assertEqual(publish.get('if'), "${{ !cancelled() && steps.stage.outcome == 'success' }}")
+        self.assertEqual(publish.get('if'), PUBLISH_GATE)
         self.assertLess(STEPS.index(step('Validate formal firmware')), STEPS.index(cache_tail[0]))
         self.assertLess(STEPS.index(cache_tail[-1]), STEPS.index(step('Build installer')))
         self.assertLess(STEPS.index(step('Build installer')), STEPS.index(stage))
         self.assertLess(STEPS.index(cache_tail[-1]), STEPS.index(publish))
         self.assertEqual(publish['env'], {'GH_TOKEN': '${{ secrets.RELEASE_TOKEN }}'})
-        cases = ['', 'environment', 'Validate formal firmware', 'Build installer', 'Download sources', 'Compile firmware', stage['name'], publish['name'], 'cancel_before_compile',
+        cases = ['', 'other-branch', 'tag-ref', 'environment', 'Validate formal firmware', 'Build installer', 'Download sources', 'Compile firmware', stage['name'], publish['name'], 'cancel_before_compile',
                  'cancel_after_stage', 'Collect build record', 'Upload build record'] + [s['name'] for s in cache_tail]
         for fault in cases:
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
@@ -117,6 +120,8 @@ export -f sudo nproc make python3 docker_exec git
                                         'always()': True}.items():
                         expr = expr.replace(name, repr(value))
                     expr = re.sub(r"hashFiles\('[^']+'\)", "'fixture-archive'", expr)
+                    ref = {'other-branch': 'refs/heads/preview', 'tag-ref': 'refs/tags/preview'}.get(fault, 'refs/heads/main')
+                    expr = expr.replace('github.ref', repr(ref))
                     expr = re.sub(r'steps\.[\w.-]+', lambda m: repr(values.get(m[0], '')), expr)
                     expr = re.sub(r'!(?!=)', 'not ', expr).replace('&&', ' and ').replace('||', ' or ')
                     # Trusted local YAML and repr-quoted fixture values only;
@@ -153,8 +158,10 @@ export -f sudo nproc make python3 docker_exec git
                     if name == stage['name'] and fault == 'cancel_after_stage':
                         cancelled = True
                 should_publish = fault not in ('environment', 'Validate formal firmware', 'Build installer', 'Download sources', 'Compile firmware', stage['name'],
-                                               'cancel_before_compile', 'cancel_after_stage')
+                                               'cancel_before_compile', 'cancel_after_stage', 'other-branch', 'tag-ref')
                 self.assertEqual(publish['name'] in executed, should_publish, (fault, outcomes))
+                if fault in ('other-branch', 'tag-ref'):
+                    self.assertEqual(outcomes[stage['name']], 'success')
                 calls = (base / 'calls').read_text() if (base / 'calls').exists() else ''
                 self.assertEqual('release create' in calls, should_publish)
                 for name in ('Collect build record', 'Upload build record'):
@@ -167,7 +174,7 @@ export -f sudo nproc make python3 docker_exec git
                     self.assertEqual(outcomes[publish['name']], 'success')
                     after = cache_tail.index(step(fault)) + 1
                     self.assertTrue(all(outcomes[s['name']] == 'skipped' for s in cache_tail[after:]))
-                self.assertEqual(successful, fault in ('', 'Collect build record', 'Upload build record') or fault.startswith('cancel_'))
+                self.assertEqual(successful, fault in ('', 'other-branch', 'tag-ref', 'Collect build record', 'Upload build record') or fault.startswith('cancel_'))
 
 
 class CachePublicationIntegrationTests(unittest.TestCase):
@@ -190,7 +197,7 @@ class CachePublicationIntegrationTests(unittest.TestCase):
     def test_stage_status_gate_after_complete_cache_tail(self):
         publish = step('Publish firmware and prune releases')
         self.assertEqual(step('Validate and stage firmware').get('id'), 'stage')
-        self.assertEqual(publish.get('if'), "${{ !cancelled() && steps.stage.outcome == 'success' }}")
+        self.assertEqual(publish.get('if'), PUBLISH_GATE)
         self.assertEqual(publish['env'], {'GH_TOKEN': '${{ secrets.RELEASE_TOKEN }}'})
         self.assertEqual(STEPS[-1], publish)
         self.assertLess(STEPS.index(step('Prune old download caches')), STEPS.index(publish))
@@ -325,6 +332,7 @@ export -f make docker_exec sudo git
                     expression = expression.replace(token, repr(value))
                 expression = re.sub(r"hashFiles\('([^']+)'\)",
                                     lambda m: repr('present' if (base/m[1]).exists() else ''), expression)
+                expression = expression.replace('github.ref', repr(env['GITHUB_REF']))
                 expression = re.sub(r'steps\.[\w.-]+', lambda m: repr(values.get(m[0], '')), expression)
                 # Only trusted repository comparisons and repr-quoted local
                 # fixture values are evaluated, never external/event input.

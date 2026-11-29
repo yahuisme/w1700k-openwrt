@@ -47,11 +47,13 @@ class InstallerDocsTest(unittest.TestCase):
                 preparation = text.split('## 1. 准备', 1)[1].split('## 2.', 1)[0]
                 self.assertIn('128 KiB 擦除块、2 KiB 页', preparation)
                 self.assertIn('无法确认 NAND 规格，请先停止，不要写入 Chainloader', preparation)
+                self.assertIn('本机的串口启动日志或对应 NAND 芯片的数据手册', preparation)
                 self.assertNotRegex(text, r'跳过|只执行|只需第二个|mtd list')
                 flash, _ = text.split('### 写入 Chainloader', 1)[1].split('### 启动 Installer', 1)
                 self.assertIn('不能在替换版 U-Boot 中执行', flash.split('```', 1)[0])
                 self.assertIn('已有 `bootcmd_orig` 就保留原值', flash)
                 self.assertIn('确认 Chainloader 写入成功后才执行 `saveenv`', flash)
+                self.assertIn('确认 `saveenv` 成功、Tftpd64 正在运行且目录中有 Installer，再重启', flash)
                 blocks = re.findall(r'```text\n(.*?)\n```', flash, re.S)
                 self.assertEqual(len(blocks), 2)
                 self.assertIn(f'tftpboot 0x89000000 {system}-airoha-an7581-gemtek_w1700k-ubi-chainload-uboot.itb', blocks[0])
@@ -63,6 +65,8 @@ class InstallerDocsTest(unittest.TestCase):
                 self.assertIn('无论以前是否刷过，均逐行执行', flash)
                 self.assertIn('每步确认成功后再继续；如有报错，停在原厂 U-Boot，不要重启', flash.split(blocks[1], 1)[0])
                 installer = text.split('### 启动 Installer', 1)[1].split('## 4.', 1)[0]
+                self.assertIn('默认只有约 3 秒；立即用方向键', installer)
+                self.assertIn('重新开机进入 Chainloader 菜单即可，不用重复写入 Chainloader', installer)
                 self.assertIn('只放这次下载的两个文件', text)
                 filename = f'{system}-airoha-an7581-gemtek_w1700k-ubi-initramfs-installer.itb'
                 self.assertIn(f'`{filename}`', installer)

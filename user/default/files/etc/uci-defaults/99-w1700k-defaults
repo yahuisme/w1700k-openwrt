@@ -21,13 +21,15 @@ fi
 
 # Retry prepared deltas, never regenerate defaults against a later configuration.
 RETRY=/etc/.w1700k-defaults-retry
+ORIGIN=/etc/.w1700k-defaults-origin
+SCOPE='system network dhcp luci firewall wireless'
 retire_defaults() {
     # Persist the commits and script removal before dropping the retry guard.
-    sync && rm -f /etc/uci-defaults/99-w1700k-defaults && sync && rm -rf "$RETRY"
+    sync && rm -f /etc/uci-defaults/99-w1700k-defaults && sync && rm -rf "$RETRY" "$ORIGIN"
 }
 if [ -d "$RETRY" ]; then
     STATUS=0
-    for PACKAGE in system network dhcp luci firewall wireless; do
+    for PACKAGE in $SCOPE; do
         [ -f "$RETRY/$PACKAGE.sha256" ] || continue
         BEFORE="$(cat "$RETRY/$PACKAGE.sha256")" &&
             CURRENT="$(sha256sum < "/etc/config/$PACKAGE")" || { STATUS=1; continue; }
@@ -42,6 +44,51 @@ if [ -d "$RETRY" ]; then
     done
     [ "$STATUS" = 0 ] && retire_defaults
     exit $?
+fi
+
+config_hash() {
+    if [ ! -e "/etc/config/$1" ]; then
+        echo absent
+    else
+        sha256sum < "/etc/config/$1"
+    fi
+}
+effective_hash() {
+    # Native boot still commits earlier scripts' deltas on our failure.
+    EXPORT="$(uci -q -N export "$1")" || return 1
+    printf '%s\n' "$EXPORT" | sha256sum
+}
+if [ -d "$ORIGIN" ]; then
+    # Retry the whole unpublished transaction only against its original inputs.
+    # A new live delta is never ours, even if the committed file still matches.
+    for PACKAGE in $SCOPE; do
+        if ! { [ -f "$ORIGIN/ready" ] && [ ! -s "/tmp/.uci/$PACKAGE" ] &&
+            { if [ -f "$ORIGIN/$PACKAGE.effective" ]; then
+                BEFORE="$(cat "$ORIGIN/$PACKAGE.effective")" && CURRENT="$(effective_hash "$PACKAGE")"
+              else
+                BEFORE="$(cat "$ORIGIN/$PACKAGE")" && CURRENT="$(config_hash "$PACKAGE")"
+              fi; } && [ "$BEFORE" = "$CURRENT" ]; }; then
+            echo "W1700K defaults: $PACKAGE changed or could not be verified; skipping unapplied defaults; configure manually" >&2
+            retire_defaults
+            exit $?
+        fi
+    done
+else
+    # The directory itself guards interrupted snapshots; ready is written last.
+    if ! mkdir "$ORIGIN"; then
+        echo 'W1700K defaults: could not record initial configuration; skipping unapplied defaults; configure manually' >&2
+        # No snapshot means a later run cannot distinguish user edits from defaults.
+        rm -f /etc/uci-defaults/99-w1700k-defaults && sync
+        exit $?
+    fi
+    sync || exit 1
+    for PACKAGE in $SCOPE; do
+        config_hash "$PACKAGE" > "$ORIGIN/$PACKAGE" || exit 1
+        if [ -s "/tmp/.uci/$PACKAGE" ]; then
+            effective_hash "$PACKAGE" > "$ORIGIN/$PACKAGE.effective" || exit 1
+        fi
+    done
+    sync && : > "$ORIGIN/ready" && sync || exit 1
 fi
 
 # Only initialize Wi-Fi with an unambiguous, complete first-boot inventory.
@@ -111,6 +158,9 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 STAGE="$WORK/delta"
 mkdir "$STAGE" || exit 1
+for PACKAGE in $SCOPE; do
+    config_hash "$PACKAGE" > "$WORK/$PACKAGE.sha256" || exit 1
+done
 wuci() { uci -P "$STAGE" "$@" || exit 1; }
 PACKAGES='system network dhcp luci firewall'
 
@@ -227,7 +277,7 @@ PENDING="$(mktemp -d /etc/.w1700k-defaults.XXXXXX)" || exit 1
 mkdir "$PENDING/delta" || exit 1
 for PACKAGE in $PACKAGES; do
     [ -s "$NEXT/$PACKAGE" ] || continue
-    sha256sum < "/etc/config/$PACKAGE" > "$PENDING/$PACKAGE.sha256" || exit 1
+    cat "$WORK/$PACKAGE.sha256" > "$PENDING/$PACKAGE.sha256" || exit 1
     cp "$NEXT/$PACKAGE" "$PENDING/delta/$PACKAGE" || exit 1
 done
 # Flush the journal data before making its directory name visible on UBIFS.

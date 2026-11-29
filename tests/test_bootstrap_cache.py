@@ -1,4 +1,5 @@
 """Bootstrap cache tests: native tar and simulated artifacts, never compilation."""
+import gzip
 import hashlib
 import importlib.util
 import os
@@ -105,6 +106,19 @@ class BootstrapTests(unittest.TestCase):
         ns = 1700000000123456789
         os.utime(self.root / 'build_dir/host/ccache-1.0/.built', ns=(ns, ns))
         return ns
+
+    def test_validator_rejects_damaged_gzip_trailer(self):
+        m = self.module()
+        self.artifacts()
+        m.pack(self.root, self.cache, 'tb-one')
+        archive = self.cache / 'bootstrap.tar.gz'
+        # The tar end marker precedes gzip's trailer and read-ahead.
+        raw = gzip.compress(gzip.decompress(archive.read_bytes()) + bytes(128 * 1024))
+        archive.write_bytes(raw)
+        m.validate_archive(archive, self.root)
+        archive.write_bytes(raw[:-8] + bytes([raw[-8] ^ 1]) + raw[-7:])
+        with self.assertRaisesRegex(gzip.BadGzipFile, 'CRC check failed'):
+            m.validate_archive(archive, self.root)
 
     def test_pack_restore_pair_preserves_nanoseconds_and_toolchain(self):
         m = self.module()

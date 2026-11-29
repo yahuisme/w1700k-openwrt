@@ -15,6 +15,10 @@ FITBLK_PAGE_SIZE = 4096  # W1700K's arm64 kernel page size, not the NAND page si
 
 def verify_fit(path, *, kind='sysupgrade'):
     """Check all hashes and the references required by this image's role."""
+    _verify_fit(path, kind)
+
+
+def _verify_fit(path, kind, *, embedded=False):
     if kind not in ('sysupgrade', 'recovery', 'installer', 'chainloader'):
         raise ValueError('Unsupported FIT role')
     data = bytearray(Path(path).read_bytes())
@@ -44,16 +48,27 @@ def verify_fit(path, *, kind='sysupgrade'):
         expected_default = 'conf-uboot' if kind == 'chainloader' else 'config-1'
         if default != expected_default or default not in configs:
             raise ValueError('Invalid FIT default configuration')
+        boot_config = tree.subnode_offset(configurations, default)
+        if boot_config != configs[default]:
+            raise ValueError('Ambiguous FIT default configuration')
         compression = 'gzip' if kind == 'sysupgrade' else 'lzma'
         filesystems = set()
+        selected_kernel = None
         for config in configs.values():
             for property_name, expected_type in [('kernel', 'kernel'), ('fdt', 'flat_dt')]:
                 reference = _strings(tree, config, property_name, single=True)[0]
                 if reference not in image_nodes or _strings(tree, image_nodes[reference], 'type', single=True)[0] != expected_type:
                     raise ValueError(f'Invalid FIT {property_name} reference')
-                if property_name == 'kernel' and tree.getprop(
-                        image_nodes[reference], 'compression', quiet=(libfdt.NOTFOUND,)) != compression.encode() + b'\0':
-                    raise ValueError('Invalid FIT kernel compression: expected ' + compression)
+                if property_name == 'kernel':
+                    if tree.getprop(image_nodes[reference], 'compression',
+                                    quiet=(libfdt.NOTFOUND,)) != compression.encode() + b'\0':
+                        raise ValueError('Invalid FIT kernel compression: expected ' + compression)
+                    if config == boot_config:
+                        boot_kernel = tree.subnode_offset(images, reference)
+                        if boot_kernel != image_nodes[reference]:
+                            raise ValueError('Ambiguous FIT boot kernel reference')
+                        if embedded:
+                            selected_kernel = boot_kernel
             if tree.getprop(config, 'ramdisk', quiet=(libfdt.NOTFOUND,)) != -libfdt.NOTFOUND:
                 # The outer installer is verified via its built-in archive;
                 # a separate ramdisk must not override any of that rootfs.
@@ -72,9 +87,11 @@ def verify_fit(path, *, kind='sysupgrade'):
                 filesystems.update(rootfs)
             elif tree.getprop(config, 'loadables', quiet=(libfdt.NOTFOUND,)) != -libfdt.NOTFOUND:
                 raise ValueError('Unexpected FIT loadables for ' + kind)
+        compressed = None
         for image in image_nodes.values():
             # getprop's NOTFOUND sentinel also supports older runner libfdt versions.
-            inline = tree.getprop(image, 'data', quiet=(libfdt.NOTFOUND,)) != -libfdt.NOTFOUND
+            component = tree.getprop(image, 'data', quiet=(libfdt.NOTFOUND,))
+            inline = component != -libfdt.NOTFOUND
             position = tree.getprop(image, 'data-position', quiet=(libfdt.NOTFOUND,)) != -libfdt.NOTFOUND
             offset = tree.getprop(image, 'data-offset', quiet=(libfdt.NOTFOUND,)) != -libfdt.NOTFOUND
             if inline:
@@ -82,7 +99,6 @@ def verify_fit(path, *, kind='sysupgrade'):
                     raise ValueError('Ambiguous FIT component data')
                 if image in filesystems:
                     raise ValueError('FIT filesystem must use external data for fitblk')
-                component = bytes(tree.getprop(image, 'data'))
                 if not component:
                     raise ValueError('Empty FIT component data')
             else:
@@ -101,7 +117,7 @@ def verify_fit(path, *, kind='sysupgrade'):
                 if image in filesystems and (start % FITBLK_PAGE_SIZE or size % FITBLK_PAGE_SIZE
                                              or (offset and tree.totalsize() % 4)):
                     raise ValueError('Invalid FIT filesystem page alignment for fitblk')
-                component = data[start:start + size]
+                component = memoryview(data)[start:start + size]
             hashes = [node for node in _children(tree, image) if tree.get_name(node).startswith('hash')]
             if not hashes:
                 raise ValueError('Missing FIT component hash')
@@ -115,24 +131,25 @@ def verify_fit(path, *, kind='sysupgrade'):
                     digest = hashlib.new(algorithm, component).digest()
                 if digest != tree.getprop(node, 'value'):
                     raise ValueError('FIT component hash mismatch')
+            if inline and image == selected_kernel:
+                compressed = component
+            del component
+        if embedded and compressed is None:
+            raise ValueError('FIT installer kernel must use inline data')
+        return compressed
     except (libfdt.FdtException, struct.error) as error:
         raise ValueError(f'Invalid FIT: {error}') from error
 
 
 def verify_embedded(path, expected):
-    """Hash frozen inputs from the native embedded-initramfs FIT itself."""
-    tree = libfdt.Fdt(Path(path).read_bytes())
-    config = tree.path_offset('/configurations')
-    selected = _strings(tree, config, 'default', single=True)[0]
-    kernel = _strings(tree, tree.path_offset('/configurations/' + selected), 'kernel', single=True)[0]
-    node = tree.path_offset('/images/' + kernel)
-    if _strings(tree, node, 'compression', single=True) != ['lzma']:
-        raise ValueError('Invalid FIT installer kernel compression: expected lzma')
-    compressed = bytes(tree.getprop(node, 'data'))
+    """Validate the outer FIT and hash frozen inputs from its selected kernel."""
+    # Keep only the already-hashed inline kernel, not either whole FIT buffer.
+    compressed = _verify_fit(path, 'installer', embedded=True)
     try:
         # Bound unexpected compression expansion; normal current images are <80 MiB.
         decoder = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
         data = decoder.decompress(compressed, max_length=256 * 1024 * 1024)
+        del compressed
     except lzma.LZMAError as error:
         raise ValueError('Invalid installer kernel compression') from error
     if len(data) == 256 * 1024 * 1024:

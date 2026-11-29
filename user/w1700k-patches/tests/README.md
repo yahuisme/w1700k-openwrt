@@ -50,7 +50,9 @@ flock /path/to/shared-tests.lock /opt/test-tools/bin/run-bounded-test \
 
 测试执行实际 customization 的 preflight/guard/apply/copy 块，再在 exact selected mt76 全文件上有序零 fuzz 应用官方前置和全部本地 mt76 补丁；reset 重建各自 Linux 6.18.64/.60 完整 clock 文件的全部 touching 原生补丁。完整 `custom.sh` 及全部 payload missing/empty 由 `test_shared_patch_source.py` 配合精确 source 环境另验。最终配置/设备 manifest/真实 staging shell 覆盖有效 control、缺包、module/disabled/重复/冲突、manifest 缺失/重复/空/符号链接；OpenWrt 不额外选择 EIP93。
 
-NPU 部分帧跨 poll、分配失败/cleanup 及 HE/EHT/IV/A-MSDU oracle 是绑定正式完整函数 hash 的 Python 数据流模型；含源码突变负例。它们不执行 kernel C、DMA、射频或实机网络，不替代授权 hosted build 及硬件验收。当前 mt76 master 的后继修改已核对：五个 reached 函数与正式修复版本相同。selected 缺独立的较早 WCID 生命周期修复 `6a2f1454`；仅在 oracle 内显式正规化其 prologue 后比较 A-MSDU 完整函数，不将它作为本次 header 定位修复的前置，不声称修复其它 station-removal/replay 风险。未导入其余 205-commit 跨度。
+NPU 部分帧跨 poll、分配失败/cleanup 及 HE/EHT/IV/A-MSDU oracle 是绑定正式完整函数 hash 的 Python 数据流模型；含源码突变负例。它们不执行 kernel C、DMA、射频或实机网络，不替代授权 hosted build 及硬件验收。旧 fixture 的 mt76 基线不变；现行生产和零 fuzz 回放都在 header 修复后应用 `918`（`6a2f1454`，STA/WCID 清理）及 `919`（`9a52272`，PHY 清理），不再仅在 oracle 内正规化 prologue。其余 A-MSDU 标记/replay、PN 变化及跨版本提交未随这两个补丁导入。
+
+FullCone 跨版选择检查 `test_immortal_firewall4.PristineFullConeSelection` 只从 pristine 仓库运行。已物化的 ImmortalWrt 副本选择 `test_immortal_firewall4.ImmortalFirewall4`；源码回放仍需固定的 firewall4 夹具，不在已选版的树中反切 OpenWrt。
 
 ## 多射频扫描校验
 

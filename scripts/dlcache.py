@@ -48,7 +48,10 @@ def fingerprint(root):
 
 
 def snapshot(root, state):
-    current = fingerprint(root)
+    write_state(state, fingerprint(root))
+
+
+def write_state(state, current):
     with tempfile.NamedTemporaryFile(mode='w', dir=state.parent, delete=False) as stream:
         pending = Path(stream.name)
         try:
@@ -69,17 +72,16 @@ def prepare(root, state):
         if stat.S_ISREG(mode):
             state.unlink()
     try:
-        snapshot(root, state)
-        return
+        current = fingerprint(root)
     except (OSError, ValueError) as exc:
-        print(f'::warning::Download cache snapshot unavailable; starting cold: {exc}', file=sys.stderr)
-    # A cleanup failure must stop preparation; the build would otherwise use
-    # the rejected input. This runs before the directory is mounted in Docker.
-    clear_restored('dl', root)
+        print(f'::warning::Download cache input rejected; starting cold: {exc}', file=sys.stderr)
+        # Do not mount an input tree that could not be validated.
+        clear_restored('dl', root)
+        current = fingerprint(root)
     try:
-        snapshot(root, state)
-    except (OSError, ValueError) as exc:
-        print(f'::warning::Cold download cache snapshot unavailable; save disabled: {exc}', file=sys.stderr)
+        write_state(state, current)
+    except OSError as exc:
+        print(f'::warning::Download cache baseline unavailable; save disabled: {exc}', file=sys.stderr)
 
 
 def changed(root, state, restored):

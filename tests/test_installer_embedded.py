@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import installer_payload
@@ -105,6 +106,38 @@ class EmbeddedInstaller(unittest.TestCase):
         if fault == 'compressed-truncated': compressed = compressed[:-8]
         image.write_bytes(make_fit(fit, external=False, kernel=compressed, kind='recovery'))
         return image, expected
+
+    def test_outer_fit_validation_reuses_the_hashed_inline_kernel(self):
+        reads = []
+        parses = []
+        selections = []
+        real_fdt = installer_payload.libfdt.Fdt
+
+        class CountingFdt(real_fdt):
+            def __init__(self, data):
+                parses.append(len(data))
+                super().__init__(data)
+
+            def getprop(self, node, name, *args, **kwargs):
+                if name == 'data' and self.get_name(node) == 'kernel-1':
+                    reads.append(name)
+                return super().getprop(node, name, *args, **kwargs)
+
+            def subnode_offset(self, parent, name, *args, **kwargs):
+                selections.append((self.get_name(parent), name))
+                return super().subnode_offset(parent, name, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            image, expected = self.fixture(Path(tmp))
+            with patch.object(installer_payload.libfdt, 'Fdt', CountingFdt), \
+                 patch.object(installer_payload.libfdt, 'fdt_check_full',
+                              wraps=installer_payload.libfdt.fdt_check_full) as full:
+                installer_payload.verify_embedded(image, expected)
+                self.assertEqual(reads, ['data'])
+                self.assertEqual(parses, [image.stat().st_size])
+                self.assertIn(('configurations', 'config-1'), selections)
+                self.assertIn(('images', 'kernel-1'), selections)
+                full.assert_called_once()
 
     def test_rejects_path_alias_matrix(self):
         aliases = {

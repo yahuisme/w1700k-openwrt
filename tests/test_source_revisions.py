@@ -47,6 +47,10 @@ class SourceRevisionTests(unittest.TestCase):
                     printf '%s\\n' "$SOURCE_SHA"
                   fi
                   if [ "$1" = -C ]; then
+                    if [ "$4" = --show-toplevel ]; then
+                      realpath -- "$2"
+                      return
+                    fi
                     [ "$FAIL" != feed-revision ] || return 19
                     printf '%s\\n' "$FEED_SHA"
                   fi
@@ -148,3 +152,11 @@ class SourceRevisionTests(unittest.TestCase):
             self.assertNotIn('Donor ', result.stdout)
             self.assertEqual(len(result.stdout.splitlines()), len(paths))
             self.assertEqual(list(root.glob('*.lock')), [])
+            broken = root / 'feeds/luci/.git'
+            broken.rename(root / 'saved-git')
+            broken.mkdir()
+            result = subprocess.run(['bash', '-e', '-c', render(block, {})], cwd=root,
+                                    env=dict(os.environ, REPO_BRANCH='fixture', REPO_URL='fixture-url'), capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Invalid feed checkout: feeds/luci', result.stdout)
+            self.assertNotIn('Feed luci:', result.stdout)

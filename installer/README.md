@@ -8,6 +8,8 @@
 
 仅支持擦除块为 128 KiB、页大小为 2 KiB 的 NAND。规格不符或不明时，不要写入 Chainloader；Installer 的预检在此之后才运行。
 
+如果本机已有可登录的 Linux，且能确认要刷写的 NAND 对应哪个 MTD 设备或分区，可从 `/proc/mtd` 查对应的 `mtdX` 编号，再只读查看 [`/sys/class/mtd/mtdX/erasesize` 和 `/sys/class/mtd/mtdX/writesize`](https://github.com/torvalds/linux/blob/v6.18/Documentation/ABI/testing/sysfs-class-mtd)。本项目预检要求两项分别为 `131072` 和 `2048`（字节）。不要照搬其他设备的编号；无法确认对应 NAND 或读不到这两个值时，仍按规格不明处理。
+
 ## 镜像与安装
 
 先构建并封存完整 sysupgrade 与 Chainloader，再复用同次源码、工具链和包，通过原生打包流程生成精简 Recovery 与 Installer。临时环境沿用本仓硬件兼容修复，保留驱动、有线网络、SSH、UBI 与刷写工具，不包含 LuCI、Aurora、项目应用和日常设置。

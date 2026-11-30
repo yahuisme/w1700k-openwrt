@@ -343,14 +343,61 @@ esac
         self.assertIn("stage=read factory data", p.stdout)
 
     def test_factory_read_io_failure_reports_backup_conditionally(self):
-        self.stub("dd", "exit 7\n")
-        p = self.run_installer()
-        self.assertEqual(p.returncode, 7, p.stdout)
-        self.assertIn("stage=read factory data exit=7", p.stdout)
-        self.assertNotIn("ubiformat", self.calls)
-        self.assertIn("If calibration data is damaged", p.stdout)
-        self.assertIn("original backup from this device", p.stdout)
-        self.assertNotIn("Factory data could not be validated.", p.stdout)
+        for offset, what in ((0x405000, 'EEPROM data'), (0x400000, 'DSD data')):
+            with self.subTest(what=what):
+                self.stub("dd", f'''case " $* " in
+  *" if=/dev/mtd0 "*" skip={offset} "*) exit 7;;
+esac
+exec /bin/busybox dd "$@"
+''')
+                p = self.run_installer()
+                self.assertEqual(p.returncode, 7, p.stdout)
+                self.assertIn("stage=read factory data exit=7", p.stdout)
+                self.assertIn(f"{what} read failed at /dev/mtd0 offset 0x{offset:08x}", p.stdout)
+                self.assertNotIn("factory partition not found", p.stdout)
+                self.assertEqual(self.calls, '', p.stdout)
+                self.assertIn("If calibration data is damaged", p.stdout)
+                self.assertIn("original backup from this device", p.stdout)
+                self.assertNotIn("Factory data could not be validated.", p.stdout)
+
+    def test_probe_io_error_is_not_a_magic_miss_and_does_not_skip(self):
+        with (self.root / "dev/mtd0").open("r+b") as f:
+            f.seek(0x405000)
+            f.write(b"XX")
+            f.seek(0x425000)
+            f.write(b"\x90\x79" + b"E" * (0x1e00 - 2))
+        self.stub("hexdump", '''if [ "$1" = -v ] && [ "$2" = -s ]; then
+  echo "$3" >> /probes
+  if [ "$3" = 4214784 ]; then
+    case "$(cat /probe_fault)" in
+      io) exit 7;;
+      short) printf '90'; exit 0;;
+    esac
+  fi
+fi
+exec /bin/busybox hexdump "$@"
+''')
+        probes = self.root / 'probes'
+        for fault, status in (('io', 7), ('short', 1)):
+            with self.subTest(fault=fault):
+                self.put('probe_fault', fault)
+                self.put('probes', '')
+                failed = self.run_installer()
+                self.assertEqual(failed.returncode, status, failed.stdout)
+                self.assertEqual(probes.read_text().splitlines(), [str(0x405000)])
+                self.assertEqual(self.calls, '', failed.stdout)
+                self.assertFalse((self.root / 'installer/factory.bin').exists())
+                self.assertIn('EEPROM probe read failed at /dev/mtd0 offset 0x00405000', failed.stdout)
+                self.assertNotIn('factory partition not found', failed.stdout)
+        self.put('probe_fault', '')
+        self.put('probes', '')
+        control = self.run_installer()
+        self.assertEqual(probes.read_text().splitlines(), [str(0x405000), str(0x425000)])
+        self.assertIn('found factory partition at offset 00425000', control.stdout)
+        self.assertIn('Install complete', control.stdout)
+        self.assertIn('ubiformat /dev/mtd2 -y', self.calls)
+        factory = (self.root / 'installer/factory.bin').read_bytes()
+        self.assertEqual(factory[:0x1e00], b"\x90\x79" + b"E" * (0x1e00 - 2))
 
     def test_bad_magic_never_erases(self):
         with (self.root / "dev/mtd0").open("r+b") as f:
@@ -358,7 +405,9 @@ esac
             f.write(b"XX")
         p = self.run_installer()
         self.assertNotEqual(p.returncode, 0)
-        self.assertNotIn("ubiformat", self.calls)
+        self.assertEqual(self.calls, '', p.stdout)
+        self.assertIn("factory partition not found", p.stdout)
+        self.assertNotIn("read failed at", p.stdout)
         self.assertIn("original backup from this device", p.stdout)
 
     def test_reboot_return_is_not_success(self):

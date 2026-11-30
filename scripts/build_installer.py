@@ -164,11 +164,10 @@ def build(source, installer, profile):
             if inner['digest'] == formal_recovery['digest']:
                 raise ValueError('Lean recovery was not regenerated')
             verify_fit(directory / recovery, kind='recovery')
-            shutil.copy2(directory / recovery, work / recovery)
             shutil.copytree(installer / 'files', source / 'files', dirs_exist_ok=True)
             embedded = source / 'files/installer'
             shutil.copy2(work / 'formal-target' / upgrade, embedded / upgrade)
-            shutil.copy2(work / recovery, embedded / recovery)
+            shutil.copy2(directory / recovery, embedded / recovery)
             for path in ('installer/install.sh', 'lib/preinit/00_installer'):
                 (source / 'files' / path).chmod(0o755)
             (embedded / 'payload.sha256').write_text(

@@ -153,11 +153,14 @@ class InstallerBuild(unittest.TestCase):
                     raise OSError("injected restore failure: " + str(path))
                 return real_write(path, data)
             calls, seed_sets, frozen = [], [], {}
-            copied_outer = []
+            copied_lean, copied_outer = [], []
             original_copy2 = shutil.copy2
 
             def copy2(a, b, *args, **kwargs):
-                if Path(a).read_bytes() == OUTER_INSTALLER:
+                data = Path(a).read_bytes()
+                if data == LEAN_RECOVERY:
+                    copied_lean.append((Path(a), Path(b)))
+                elif data == OUTER_INSTALLER:
                     copied_outer.append((Path(a), Path(b)))
                 return original_copy2(a, b, *args, **kwargs)
 
@@ -324,6 +327,7 @@ class InstallerBuild(unittest.TestCase):
                     calls.clear()
                     seed_sets.clear()
                     frozen.clear()
+                    copied_lean.clear()
                     fit_check.reset_mock()
                     embedded_check.reset_mock()
                     source_check.reset_mock()
@@ -391,6 +395,7 @@ class InstallerBuild(unittest.TestCase):
                 return
             expected = dict(original)
             if not fail:
+                self.assertEqual(copied_lean, [(directory / recovery, source / 'files/installer' / recovery)])
                 self.assertEqual((directory / output).read_bytes(), OUTER_INSTALLER)
                 proof = json.loads((directory / 'installer.json').read_text())
                 self.assertEqual(proof['source'], SOURCE_COMMIT)

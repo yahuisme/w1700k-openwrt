@@ -201,7 +201,9 @@ jobs:
               echo "::warning::Bootstrap snapshot unavailable; firmware compilation continues."
             fi
           fi
-          $CCACHE -d /ghcache --zero-stats
+          if ! "$CCACHE" -d /ghcache --zero-stats; then
+            echo "::warning::Unable to reset ccache statistics; firmware compilation continues."
+          fi
           trap "$CCACHE -d /ghcache -sz ||:" EXIT
           started=$SECONDS
           status=0

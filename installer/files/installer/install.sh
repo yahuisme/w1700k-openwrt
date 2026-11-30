@@ -172,6 +172,11 @@ get_dsd_value() {
   grep -m1 "^${key}=" "$src" | cut -d= -f2-
 }
 
+factory_read_failed() {
+  printf 'ERROR: %s read failed at /dev/mtd0 offset 0x%08x\n' "$2" "$3" >&2
+  exit "$1"
+}
+
 get_factory_eeprom() {
   local init_off="$1"
   local eeprom_len="$2"
@@ -180,6 +185,7 @@ get_factory_eeprom() {
   local ebs
   local off
   local found
+  local magic_read
 
   [ -d "$FACTORY_TMP" ] || mkdir -p "$FACTORY_TMP"
 
@@ -191,7 +197,10 @@ get_factory_eeprom() {
   off="$init_off"
 
   while [ $((off)) -lt $((init_off + 4 * ebs)) ]; do
-    magic_read="$(hexdump -v -s "$off" -n 2 -e '1/1 "%02x"' /dev/mtd0)"
+    magic_read="$(hexdump -v -s "$off" -n 2 -e '1/1 "%02x"' /dev/mtd0)" ||
+      factory_read_failed "$?" "EEPROM probe" "$off"
+    # BusyBox hexdump can report a read error without returning nonzero.
+    [ "${#magic_read}" -eq 4 ] || factory_read_failed 1 "EEPROM probe" "$off"
     if [ "$magic_read" = "$magic" ]; then
       found=1
       break
@@ -204,7 +213,8 @@ get_factory_eeprom() {
   fi
 
   log "found factory partition at offset $(printf %08x $((off)))"
-  dd if=/dev/mtd0 bs=1 skip="$off" count="$eeprom_len" of="$eeprom_dump"
+  dd if=/dev/mtd0 bs=1 skip="$off" count="$eeprom_len" of="$eeprom_dump" ||
+    factory_read_failed "$?" "EEPROM data" "$off"
 }
 
 get_factory_macs() {
@@ -213,7 +223,8 @@ get_factory_macs() {
 
   [ -d "$FACTORY_TMP" ] || mkdir -p "$FACTORY_TMP"
 
-  dd if=/dev/mtd0 of="$DSD_BIN" bs=1 skip="$dsd_off" count="$dsd_len" 2>/dev/null
+  dd if=/dev/mtd0 of="$DSD_BIN" bs=1 skip="$dsd_off" count="$dsd_len" 2>/dev/null ||
+    factory_read_failed "$?" "DSD data" "$dsd_off"
   [ "$(wc -c < "$DSD_BIN")" -eq "$dsd_len" ] || die "DSD length mismatch"
   strings "$DSD_BIN" > "$DSD_STR"
 

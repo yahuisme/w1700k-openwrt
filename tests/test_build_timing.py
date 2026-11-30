@@ -15,22 +15,30 @@ class BuildTimingTests(unittest.TestCase):
         steps = build_job()['steps']
         block = next(s['run'] for s in steps
                      if s.get('name') == 'Compile firmware')
-        for hot, pre, main, fallback, stats in (
-                (False, 0, 0, 0, 0), (True, 0, 0, 0, 0),
-                (False, 17, 0, 0, 0), (False, 0, 7, 0, 0),
-                (True, 0, 7, 23, 31), (True, 0, 0, 0, 31)):
-            with self.subTest(hot=hot, pre=pre, main=main, fallback=fallback, stats=stats), tempfile.TemporaryDirectory() as tmp:
+        for hot, pre, main, fallback, reset, stats in (
+                (False, 0, 0, 0, 0, 0), (True, 0, 0, 0, 0, 0),
+                (False, 17, 0, 0, 0, 0), (False, 0, 7, 0, 0, 0),
+                (True, 0, 7, 23, 0, 31), (True, 0, 0, 0, 0, 31),
+                (True, 0, 0, 0, 17, 0), (True, 0, 7, 23, 17, 31)):
+            with self.subTest(hot=hot, pre=pre, main=main, fallback=fallback,
+                              reset=reset, stats=stats), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 cc = root / 'staging_dir/host/bin/ccache'
                 cc.parent.mkdir(parents=True)
                 stub = root / 'ccache-stub'
-                stub.write_text('#!/bin/bash\n[[ "$*" != *-sz ]] || exit "$STATS"\n')
+                stub.write_text('''#!/bin/bash
+case "$*" in
+    *--zero-stats) exit "$RESET";;
+    *-sz) exit "$STATS";;
+    *) exit 99;;
+esac
+''')
                 stub.chmod(0o755)
                 if hot:
                     cc.write_bytes(stub.read_bytes())
                     cc.chmod(0o755)
                 env = dict(os.environ, DK_OPENWRT=tmp, PRE=str(pre), MAIN=str(main),
-                           FALLBACK=str(fallback), STATS=str(stats), STUB=str(stub),
+                           FALLBACK=str(fallback), RESET=str(reset), STATS=str(stats), STUB=str(stub),
                            **render_env(next(s for s in steps
                                              if s.get('name') == 'Compile firmware'), {
                                'steps.tc_restore.outputs.hit': 'true' if hot else 'false',
@@ -50,10 +58,12 @@ class BuildTimingTests(unittest.TestCase):
                 }
                 export -f docker_exec make nproc
                 '''
-                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', prefix + block],
+                result = subprocess.run(['bash', '-e', '-c', prefix + block],
                                         env=env, text=True, capture_output=True)
                 expected = pre or (fallback if main else 0)
-                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                warning = '::warning::Unable to reset ccache statistics; firmware compilation continues.'
+                self.assertEqual(result.stdout.count(warning), int(reset != 0), result.stdout)
                 self.assertRegex(result.stdout, rf'Build timing: bootstrap=[0-9]+s status={pre}')
                 if pre:
                     self.assertNotIn('Build timing: world=', result.stdout)

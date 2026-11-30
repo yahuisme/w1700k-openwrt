@@ -115,7 +115,8 @@ const flatten = value => value instanceof Node ? value.textContent :
   snapshots.push({
    rows: radio.table.rows.map(row => row.map(flatten)),
    cache: Object.fromEntries(Object.entries(radio.scanCache).map(([key, value]) =>
-    [key, {data: structuredClone(value.data), hasGraph: !!value.graph}])),
+    [key, {data: structuredClone(value.data), hasGraph: !!value.graph,
+     hasMain: Object.hasOwn(value.graph || {}, 'main')}])),
    groups: radio.graph.graph.firstElementChild.childNodes.filter(n => n.tag == 'g').map(n => n.textContent),
    mainOwners: radio.graph.graph.firstElementChild.childNodes.filter(n => n.tag == 'g')
     .flatMap(n => n.childNodes.filter(c => c.attrs.style === 'fill:url(#GradientVerticalCenteredBlack)')
@@ -377,6 +378,31 @@ class RealChannelAnalysisTests(unittest.TestCase):
         self.assertEqual(removed['groups'], ['Neighbor'])
         self.assertEqual(removed['mainOwners'], [])
         self.assertEqual(list(removed['cache']), [neighbor['bssid']])
+
+    def test_wide_narrow_wide_refresh_replaces_highlight_at_new_channel(self):
+        bssid = '02:00:00:00:06:00'
+        wide = dict(bssid=bssid, channel=37, frequency=6135, center_chan1=31,
+                    htmode='EHT320', mode='Master')
+        narrow = {**wide, 'channel': 5, 'frequency': 5975, 'center_chan1': 5,
+                  'htmode': 'EHT20'}
+        wider_again = {**wide, 'channel': 69, 'frequency': 6295, 'center_chan1': 63}
+        before, after, restored = self.replay(
+            frames=[{'info': info} for info in (wide, narrow, wider_again)])['snapshots']
+        narrow_control = self.replay(frames=[{'info': narrow}])['snapshots'][0]
+        wide_control = self.replay(frames=[{'info': wider_again}])['snapshots'][0]
+
+        self.assertEqual(before['mainOwners'], ['Local Interface'])
+        self.assertTrue(before['cache'][bssid]['hasMain'])
+        self.assertEqual(after['rows'][0][2:4], ['5', '20 MHz'])
+        self.assertEqual(after['mainOwners'], [])
+        self.assertFalse(after['cache'][bssid]['hasMain'])
+        self.assertEqual(len(after['points']), 1)
+        self.assertEqual(after, narrow_control)
+        self.assertEqual(restored['rows'][0][2:4], ['69', '320 MHz'])
+        self.assertEqual(restored['mainOwners'], ['Local Interface'])
+        self.assertTrue(restored['cache'][bssid]['hasMain'])
+        self.assertNotEqual(before['points'][-1], restored['points'][-1])
+        self.assertEqual(restored, wide_control)
 
     def test_local_bssid_change_replaces_graph_without_duplicating_neighbors(self):
         local = dict(bssid='02:00:00:00:06:00', channel=1, frequency=5955,

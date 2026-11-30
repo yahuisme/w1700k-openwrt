@@ -390,7 +390,10 @@ jobs:
         # Recheck before pruning, before removing older standard releases.
         current_main
         # Only remove older releases after a complete inventory read.
-        if releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100") &&
+        list_releases() {
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100"
+        }
+        if releases=$(list_releases) &&
           older=$(python3 scripts/release_retention.py "$SYSTEM" "$VERSION" "$release_id" <<< "$releases"); then
           while IFS=$'\t' read -r old_id tag publication; do
             [ -n "$old_id" ] || continue
@@ -400,9 +403,36 @@ jobs:
               echo "::warning::Skipping release $tag (ID $old_id): could not confirm selected identity and state"
               continue
             fi
+            # Save the raw ref SHA, not the peeled commit of an annotated tag.
+            if ! tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha') ||
+              [[ ! "$tag_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              echo "::warning::Skipping tag $tag: could not read its ref SHA"
+              tag_sha=''
+            fi
             current_main
             # Bind deletion to the same ID even if the tag now points to a replacement Release.
-            gh api --method DELETE "$endpoint" || echo "::warning::Failed to delete release $tag (ID $old_id)"
+            if ! gh api --method DELETE "$endpoint"; then
+              echo "::warning::Failed to delete release $tag (ID $old_id)"
+              continue
+            fi
+            [ -n "$tag_sha" ] || continue
+            if ! remaining=$(list_releases) ||
+              ! python3 scripts/release_retention.py "$SYSTEM" "$VERSION" "$release_id" <<< "$remaining" >/dev/null ||
+              ! in_use=$(jq -r --arg tag "$tag" 'any(.[][]; .tag_name == $tag)' <<< "$remaining"); then
+              echo "::warning::Keeping tag $tag: Release inventory unavailable"
+              continue
+            fi
+            if [ "$in_use" != false ]; then
+              echo "::warning::Keeping tag $tag: a Release still uses it"
+              continue
+            fi
+            if ! current_main; then
+              echo "::warning::Keeping tag $tag: could not verify main"
+              continue
+            fi
+            # The lease protects the ref SHA, not Release writes after the snapshot.
+            git push --no-follow-tags "--force-with-lease=refs/tags/$tag:$tag_sha" origin ":refs/tags/$tag" ||
+              echo "::warning::Failed to delete tag $tag"
           done <<< "$older"
         else
           echo "::warning::Release inventory unavailable; retaining all releases"

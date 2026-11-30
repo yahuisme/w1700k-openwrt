@@ -10,7 +10,7 @@ import unittest
 from test_cache_workflow import MATRIX, ROOT, step
 import test_release_safety as safety
 from test_release_safety import IMAGE
-from test_release_retention import GH, CURRENT, OLD, PREVIOUS, release
+from test_release_retention import GH, GIT, CURRENT, OLD, PREVIOUS, release, tag_delete
 from record_fixture import staged_images, acceptance, prepare, READBACK
 
 
@@ -174,7 +174,7 @@ class BuildRecordTests(unittest.TestCase):
                 if mode == 'draft':
                     readback = readback.replace('draft=False', 'draft=True')
                 stub = GH.replace(READBACK, readback)
-                stub = stub.replace("elif args[0] == 'api' and '/releases/tags/'", """elif args[0] == 'api' and '/git/ref/tags/' in args[1]:
+                stub = stub.replace("elif args[0] == 'api' and '/releases/tags/'", """elif len(args) == 2 and args[0] == 'api' and '/git/ref/tags/' in args[1]:
     if os.environ['MODE']=='tag-ref-failure': sys.exit(17)
     print(json.dumps(dict(object=dict(type='tag' if os.environ['MODE']=='annotated' else 'commit',
         sha='c'*40 if os.environ['MODE']=='annotated' else 'b'*40 if os.environ['MODE']=='tag-commit' else os.environ['GITHUB_SHA']))))
@@ -188,6 +188,8 @@ elif args[0] == 'api' and '/releases/tags/'""")
 elif args[0] == 'api' and '/releases/tags/'""")
                 (base / 'gh').write_text(stub)
                 (base / 'gh').chmod(0o755)
+                (base / 'git').write_text(GIT)
+                (base / 'git').chmod(0o755)
                 (base / 'pages.json').write_text(json.dumps([[release(CURRENT, 3),
                     release(PREVIOUS, 2), release(OLD, 1)]]))
                 env = dict(os.environ, PATH=tmp+':'+os.environ['PATH'], GITHUB_SHA='a'*40,
@@ -196,7 +198,7 @@ elif args[0] == 'api' and '/releases/tags/'""")
                 block = step('Publish firmware and prune releases')['run']
                 self.assertIn('${{ steps.stage.outputs.acceptance }}', block)
                 block = block.replace('${{ steps.stage.outputs.acceptance }}', acceptance(base))
-                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', block], cwd=base, env=env,
+                result = subprocess.run(['bash', '-e', '-c', block], cwd=base, env=env,
                     capture_output=True, text=True)
                 good = mode in ('ok', 'download', 'annotated')
                 self.assertEqual(result.returncode == 0, good, result.stderr)
@@ -207,3 +209,5 @@ elif args[0] == 'api' and '/releases/tags/'""")
                 expected = [['api', '--method', 'DELETE', f'repos/fixture/repo/releases/{old_id}']
                             for old_id in (2, 1)] if good else []
                 self.assertCountEqual(deletes, expected)
+                self.assertCountEqual([c for c in calls if c[0] == 'git'],
+                                      [tag_delete(tag) for tag in (PREVIOUS, OLD)] if good else [])

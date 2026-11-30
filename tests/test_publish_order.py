@@ -11,6 +11,7 @@ import test_release_safety as release
 from test_cache_workflow import ROOT
 from test_cache_helper import GH, entry
 from record_fixture import prepare, READBACK
+from test_release_retention import tag_delete
 
 
 PUBLISH_GATE = "${{ !cancelled() && github.ref == 'refs/heads/main' && steps.stage.outcome == 'success' }}"
@@ -245,6 +246,8 @@ elif a[0] == 'api' and '/releases/tags/' in a[1]:
     p.write_text(json.dumps(s))
 """ + READBACK + """
     sys.exit(0)
+elif len(a) == 4 and a[0] == 'api' and '/git/ref/tags/' in a[1] and a[2:] == ['--jq', '.object.sha']:
+    p.write_text(json.dumps(s)); print('c'*40); sys.exit(0)
 elif a[0] == 'api' and '/git/ref/tags/' in a[1]:
     p.write_text(json.dumps(s))
     print(json.dumps(dict(object=dict(type='commit',sha=os.environ['GITHUB_SHA'])))); sys.exit(0)
@@ -257,13 +260,15 @@ elif a[:2] == ['release', 'create']:
 elif a == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']:
     current = Path('firmware/version.txt').read_text().strip()
     old = current.rsplit('-r', 1)[0] + '-r1-24.01.01_08.00.00'
-    s['releases'] = [dict(tag_name=tag, id=1000 if tag == current else i, draft=False,
-                          prerelease=False, published_at=f'2024-01-0{i}T00:00:00Z')
-                     for i,tag in enumerate([old,current],1)]
+    if 'releases' not in s:
+        s['releases'] = [dict(tag_name=tag, id=1000 if tag == current else i, draft=False,
+                              prerelease=False, published_at=f'2024-01-0{i}T00:00:00Z')
+                         for i,tag in enumerate([old,current],1)]
     p.write_text(json.dumps(s)); print(json.dumps([s['releases']])); sys.exit(0)
 elif a == ['api', 'repos/fixture/repo/releases/1']:
     p.write_text(json.dumps(s)); print(json.dumps(s['releases'][0])); sys.exit(0)
 elif a == ['api', '--method', 'DELETE', 'repos/fixture/repo/releases/1']:
+    s['releases'] = [row for row in s['releases'] if row['id'] != 1]
     p.write_text(json.dumps(s)); sys.exit(0)
 elif a == ['api', '--paginate'""")
             (base / 'gh').write_text(gh)
@@ -277,7 +282,19 @@ elif a == ['api', '--paginate'""")
             # compressor are external boundaries. No firmware build/network occurs.
             prefix = '''
 make() { if [ "$1" = download ]; then [ "$FAULT" != download ]; else [ "$FAULT" != compile ]; fi; }
-git() { [ "$*" = 'config --global tar.umask 0022' ]; }
+git() {
+    if [ "$1" = push ]; then
+        python3 -c '
+import json, os, sys
+from pathlib import Path
+p = Path(os.environ["MOCK_STATE"])
+s = json.loads(p.read_text())
+s["calls"].append(["git", *sys.argv[1:]])
+p.write_text(json.dumps(s))' "$@"
+    else
+        [ "$*" = 'config --global tar.umask 0022' ]
+    fi
+}
 docker_exec() {
     shift
     if [ "$1" = python3 ] && [ "$2" = /cache-scripts/build_record.py ]; then
@@ -422,6 +439,9 @@ export -f make docker_exec sudo git
                 self.assertEqual(release_deletes(inventory['calls']),
                                  [['api', '--method', 'DELETE', 'repos/fixture/repo/releases/1']]
                                  if published and fault != 'publish' else [], log)
+                old_tag = f"W1700K-{MATRIX['title']}-r1-24.01.01_08.00.00"
+                self.assertEqual([c for c in inventory['calls'] if c[0] == 'git'],
+                                 [tag_delete(old_tag)] if published and fault != 'publish' else [], log)
                 self.assertEqual(outcomes['Publish firmware and prune releases'],
                                  'failure' if fault == 'publish' else 'success' if published else 'skipped', log)
                 if fault in ('metadata', 'metadata-feed', 'metadata-external', 'metadata-external-invalid'):

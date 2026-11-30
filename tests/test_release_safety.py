@@ -12,6 +12,7 @@ from unittest.mock import patch
 from test_cache_workflow import ROOT, render, step, MATRIX
 import test_cache_key as cache_tests
 from record_fixture import READBACK, installer_fixture
+from test_release_retention import GIT, tag_delete
 
 load, SCRIPT = cache_tests.load, cache_tests.SCRIPT
 
@@ -305,9 +306,14 @@ from pathlib import Path
 args=sys.argv[1:]; root=Path(os.environ['STUB_ROOT']); mode=os.environ['CASE']
 with (root/'calls').open('a') as f: f.write(json.dumps(args)+'\\n')
 if args == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']:
-    print((root/'releases.json').read_text())
+    rows, = json.loads((root/'releases.json').read_text())
+    deleted = root/'deleted'
+    removed = set(map(int, deleted.read_text().splitlines())) if deleted.exists() else set()
+    print(json.dumps([[row for row in rows if row['id'] not in removed]]))
 elif args[0]=='api' and '/releases/tags/' in args[1]:
 ''' + READBACK + '''
+elif len(args) == 4 and args[0]=='api' and '/git/ref/tags/' in args[1] and args[2:] == ['--jq', '.object.sha']:
+    print('c'*40)
 elif args[0]=='api' and '/git/ref/tags/' in args[1]:
     print(json.dumps(dict(object=dict(type='commit',sha=os.environ['GITHUB_SHA']))))
 elif args == ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha']:
@@ -322,10 +328,14 @@ elif len(args) == 2 and args[0]=='api' and args[1].startswith('repos/fixture/rep
     print(json.dumps(next(row for row in rows if row['id'] == release_id)))
 elif args[:2]==['release','create']:
     if mode=='create-error': sys.exit(1)
-elif not (len(args) == 4 and args[:3] == ['api', '--method', 'DELETE']
-          and args[3].startswith('repos/fixture/repo/releases/')): sys.exit(99)
+elif len(args) == 4 and args[:3] == ['api', '--method', 'DELETE'] and args[3].startswith('repos/fixture/repo/releases/'):
+    with (root/'deleted').open('a') as f:
+        f.write(args[3].rsplit('/', 1)[1] + '\\n')
+else: sys.exit(99)
 ''')
                 gh.chmod(0o755)
+                (base / 'git').write_text(GIT)
+                (base / 'git').chmod(0o755)
                 version = (base / 'firmware/version.txt').read_text().strip()
                 standard = [f"W1700K-{MATRIX['title']}_24.01.01-08.00.00_r1",
                             f"W1700K-{MATRIX['title']}-r1-24.01.02_08.00.00"]
@@ -336,7 +346,7 @@ elif not (len(args) == 4 and args[:3] == ['api', '--method', 'DELETE']
                                 published_at=f'2026-01-{i+1:02d}T00:00:00Z')
                            for i, tag in enumerate(standard + oc + [version, 'unrelated'])]
                 (base / 'releases.json').write_text(json.dumps([entries]))
-                env = dict(os.environ, PATH=tmp + ':' + os.environ['PATH'], STUB_ROOT=tmp, CASE=case,
+                env = dict(os.environ, PATH=tmp + ':' + os.environ['PATH'], STUB_ROOT=tmp, CASE=case, FAULT='',
                            GITHUB_SHA='a'*40, GITHUB_REPOSITORY='fixture/repo')
                 result = subprocess.run(['bash', '-e', '-c', render(step('Publish firmware and prune releases')['run'], {
                     'steps.stage.outputs.acceptance': hashlib.sha256((base / 'firmware/accepted-images.json').read_bytes()).hexdigest()})], cwd=base, env=env, text=True, capture_output=True)
@@ -351,6 +361,8 @@ elif not (len(args) == 4 and args[:3] == ['api', '--method', 'DELETE']
                 self.assertCountEqual(deletes, [
                     ['api', '--method', 'DELETE', f"repos/fixture/repo/releases/{row['id']}"]
                     for row in entries if row['tag_name'] in standard] if case == 'fresh' else [], result.stdout + result.stderr)
+                self.assertCountEqual([c for c in calls if c[0] == 'git'],
+                                      [tag_delete(tag) for tag in standard] if case == 'fresh' else [])
                 self.assertEqual(calls[0], ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha'])
                 if case == 'stale':
                     # A successful skipped publication leaves ordinary cache steps runnable.

@@ -12,6 +12,8 @@ freqlist before caching or drawing it, and remove obsolete local graphs
 without expiring scanned neighbors. Only build the configured radio band.
 Keep the wide-channel highlight inside its owning SVG group and drop it
 from both the DOM and graph cache when that BSSID narrows to 20 MHz.
+Draw each separated 80 MHz segment independently; contiguous 160/320 MHz
+use a single full-width center. Refresh the existing label on SSID changes.
 ---
 --- a/htdocs/luci-static/resources/view/status/channel_analysis.js
 +++ b/htdocs/luci-static/resources/view/status/channel_analysis.js
@@ -24,26 +26,121 @@ from both the DOM and graph cache when that BSSID narrows to 20 MHz.
  	}),
  
  	render_signal_badge(signalPercent, signalValue) {
-@@ -77,13 +77,17 @@
- 			scanCache[res.bssid].graph = { group : group, line : line, text : text };
- 		}
+@@ -57,59 +57,64 @@
+ 		const step = chan_analysis.col_width;
+ 		const height_diff = (height-(height-(res.signal*-4)));
  
-+		if (channel_width <= 2 && scanCache[res.bssid].graph.main) {
-+			scanCache[res.bssid].graph.main.remove();
-+			delete scanCache[res.bssid].graph.main;
+-		if (scanCache[res.bssid].color == null)
+-			scanCache[res.bssid].color = random.derive_color(res.bssid);
+-
+-		if (scanCache[res.bssid].graph == null || scanCache[res.bssid].graph === undefined) {
+-			const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+-			const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+-			const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+-			const color = scanCache[res.bssid].color;
+-
+-			line.setAttribute('style', 'fill:'+color+'4f'+';stroke:'+color+';stroke-width:0.5');
++		const entry = scanCache[res.bssid];
++		const ns = 'http://www.w3.org/2000/svg';
++		if (entry.color == null)
++			entry.color = random.derive_color(res.bssid);
++		const color = entry.color;
++
++		if (entry.graph == null) {
++			const group = document.createElementNS(ns, 'g');
++			const text = document.createElementNS(ns, 'text');
+ 			text.setAttribute('style', 'fill:'+color+';font-size:9pt; font-family:sans-serif; text-shadow:1px 1px 1px #000');
+-			text.appendChild(document.createTextNode(res.ssid || res.bssid));
+-
+-			group.appendChild(line);
+ 			group.appendChild(text);
+-
+ 			chan_analysis.graph.firstElementChild.appendChild(group);
+-			scanCache[res.bssid].graph = { group : group, line : line, text : text };
+-		}
+-
+-		channels.forEach(function(channel) {
+-			if (channel_width > 2) {
+-				if (!("main" in scanCache[res.bssid].graph)) {
+-					const main = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+-					main.setAttribute('style', 'fill:url(#GradientVerticalCenteredBlack)');
+-					scanCache[res.bssid].graph.group.appendChild(main);
+-					chan_analysis.graph.firstElementChild.lastElementChild.appendChild(main);
+-					scanCache[res.bssid].graph["main"] = main;
+-				}
+-				const main_offset = offset_tbl[res.channel];
+-				const points = [
+-					(main_offset-(step*(2  )))+','+height,
+-					(main_offset-(step*(2-1)))+','+height_diff,
+-					(main_offset+(step*(2-1)))+','+height_diff,
+-					(main_offset+(step*(2  )))+','+height
+-				];
+-				scanCache[res.bssid].graph.main.setAttribute('points', points);
+-			}
+-
+-			const chan_offset = offset_tbl[channel];
+-			const points = [
+-				(chan_offset-(step*(channel_width  )))+','+height,
+-				(chan_offset-(step*(channel_width-1)))+','+height_diff,
+-				(chan_offset+(step*(channel_width-1)))+','+height_diff,
+-				(chan_offset+(step*(channel_width  )))+','+height
++			entry.graph = { group: group, lines: [], text: text };
 +		}
 +
- 		channels.forEach(function(channel) {
- 			if (channel_width > 2) {
- 				if (!("main" in scanCache[res.bssid].graph)) {
- 					const main = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
- 					main.setAttribute('style', 'fill:url(#GradientVerticalCenteredBlack)');
- 					scanCache[res.bssid].graph.group.appendChild(main);
--					chan_analysis.graph.firstElementChild.lastElementChild.appendChild(main);
- 					scanCache[res.bssid].graph["main"] = main;
- 				}
- 				const main_offset = offset_tbl[res.channel];
-@@ -211,6 +215,19 @@
++		const graph = entry.graph;
++		function points(channel, width) {
++			const offset = offset_tbl[channel];
++			return [
++				(offset-step*width)+','+height,
++				(offset-step*(width-1))+','+height_diff,
++				(offset+step*(width-1))+','+height_diff,
++				(offset+step*width)+','+height
+ 			];
+-
+-			scanCache[res.bssid].graph.text.setAttribute('x', offset_tbl[res.channel]-step);
+-			scanCache[res.bssid].graph.text.setAttribute('y', height_diff - 2);
+-			scanCache[res.bssid].graph.line.setAttribute('points', points);
+-			scanCache[res.bssid].graph.group.style.zIndex = res.signal*-1;
+-			scanCache[res.bssid].graph.group.style.opacity = res.stale ? '0.5' : null;
+-		})
++		}
++
++		channels = channels.filter(channel => Number.isFinite(offset_tbl[channel]));
++		while (graph.lines.length > channels.length)
++			graph.lines.pop().remove();
++		channels.forEach(function(channel, index) {
++			if (!graph.lines[index]) {
++				const line = document.createElementNS(ns, 'polyline');
++				line.setAttribute('style', 'fill:'+color+'4f'+';stroke:'+color+';stroke-width:0.5');
++				graph.group.insertBefore(line, graph.text);
++				graph.lines.push(line);
++			}
++			graph.lines[index].setAttribute('points', points(channel, channel_width));
++		});
++
++		if (channel_width > 2) {
++			if (!graph.main) {
++				graph.main = document.createElementNS(ns, 'polyline');
++				graph.main.setAttribute('style', 'fill:url(#GradientVerticalCenteredBlack)');
++				graph.group.appendChild(graph.main);
++			}
++			graph.main.setAttribute('points', points(res.channel, 2));
++		} else if (graph.main) {
++			graph.main.remove();
++			delete graph.main;
++		}
++
++		const label = res.ssid || res.bssid;
++		if (graph.text.textContent !== label)
++			graph.text.textContent = label;
++		graph.text.setAttribute('x', offset_tbl[res.channel]-step);
++		graph.text.setAttribute('y', height_diff - 2);
++		graph.group.style.zIndex = res.signal*-1;
++		graph.group.style.opacity = res.stale ? '0.5' : null;
+ 	},
+ 
+ 	create_channel_graph(chan_analysis, freq_tbl, band) {
+@@ -211,6 +216,19 @@
  
  			const rows = [];
  
@@ -63,7 +160,7 @@ from both the DOM and graph cache when that BSSID narrows to 20 MHz.
  			for (let res of results) {
  				if (scanCache[res.bssid] == null)
  					scanCache[res.bssid] = {};
-@@ -219,7 +236,8 @@
+@@ -219,7 +237,8 @@
  				scanCache[res.bssid].data.stale = false;
  			}
  
@@ -73,7 +170,82 @@ from both the DOM and graph cache when that BSSID narrows to 20 MHz.
  				if (scanCache[local_wifi.bssid] == null)
  					scanCache[local_wifi.bssid] = {};
  
-@@ -453,6 +471,14 @@
+@@ -230,9 +249,10 @@
+ 					const chan_width_text = local_wifi.htmode.replace(/[EV]*H[TE]/,''); /* Handle HT VHT HE EHT */
+ 					let chan_width = parseInt(chan_width_text)/10;
+ 
+-					if (local_wifi.center_chan2) {
++					/* nl80211 supplies a second center only for noncontiguous 80+80. */
++					if (chan_width_text == '80+80' && local_wifi.center_chan2 &&
++					    Math.abs(local_wifi.center_chan2 - local_wifi.center_chan1) > 16) {
+ 						center_channels.push(local_wifi.center_chan2);
+-						chan_width = 8;
+ 					}
+ 
+ 					local_wifi.signal = -10;
+@@ -326,8 +346,8 @@
+ 							if (diff == 8) {
+ 								chan_width = 16;
+ 								res.channel_width = "160 MHz";
+-								center_channels.push(res.vht_operation.center_freq_2);
+-							} else if (diff > 8) {
++								center_channels[0] = res.vht_operation.center_freq_2;
++							} else if (diff > 16) { /* Centers must be more than 80 MHz apart. */
+ 								chan_width = 8;
+ 								res.channel_width = "80+80 MHz";
+ 								center_channels.push(res.vht_operation.center_freq_2);
+@@ -336,7 +356,9 @@
+ 					} else if (res.vht_operation.channel_width == 8080) {
+ 						res.channel_width = "80+80 MHz";
+ 						chan_width = 8;
+-						center_channels.push(res.vht_operation.center_freq_2);
++						if (res.vht_operation.center_freq_2 &&
++						    Math.abs(res.vht_operation.center_freq_2 - center_channels[0]) > 16)
++							center_channels.push(res.vht_operation.center_freq_2);
+ 					} else if (res.vht_operation.channel_width == 160) {
+ 						res.channel_width = "160 MHz";
+ 						chan_width = 16;
+@@ -344,6 +366,7 @@
+ 				}
+ 
+ 				if (res.he_operation?.channel_width > 20) {
++					center_channels.length = 1; /* HE replaces VHT geometry. */
+ 					center_channels[0] = res.he_operation.center_freq_1;
+ 					chan_width = res.he_operation.channel_width / 10;
+ 					switch (res.he_operation.channel_width) {
+@@ -353,17 +376,28 @@
+ 						case 80:
+ 							res.channel_width = "80 MHz";
+ 							break;
+-						case 160:
++						case 160: {
++							/* HE 6 GHz encodes both 160 and 80+80 with the same width. */
++							const center2 = res.he_operation.center_freq_2;
++							const diff = center2 ? Math.abs(center2 - center_channels[0]) : 0;
+ 							res.channel_width = "160 MHz";
+-							center_channels.push(res.he_operation.center_freq_2);
++							if (diff == 8) {
++								center_channels[0] = center2;
++							} else if (diff > 16) {
++								chan_width = 8;
++								res.channel_width = "80+80 MHz";
++								center_channels.push(center2);
++							}
+ 							break;
++						}
+ 					}
+ 				}
+ 
+ 				if (res.eht_operation?.channel_width == 320) {
+ 					chan_width = 32;
+ 					res.channel_width = "320 MHz";
+-					center_channels.push(res.eht_operation.center_freq_2);
++					center_channels.length = 1;
++					center_channels[0] = res.eht_operation.center_freq_2;
+ 				}
+ 
+ 				this.add_wifi_to_graph(chan_analysis, res, scanCache, center_channels, chan_width);
+@@ -453,6 +487,14 @@
  
  			for (let band in bands) {
  				if (bands[band].channels.length == 0)
@@ -88,7 +260,7 @@ from both the DOM and graph cache when that BSSID narrows to 20 MHz.
  					continue;
  
  				const csvg = svg.cloneNode(true);
-@@ -477,6 +503,7 @@
+@@ -477,6 +519,7 @@
  
  				this.radios[ifname+band] = {
  					dev: wifiDevs[ifname].dev,

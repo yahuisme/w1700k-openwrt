@@ -56,6 +56,7 @@ if args == ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha
              or (Path('post-list').exists() and fault == 'advance-after-delete'))
     print('b' * 40 if stale else os.environ['GITHUB_SHA'])
 elif args == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']:
+    again = Path('listed').exists()
     Path('listed').touch()
     deleted = Path('deleted')
     if deleted.exists():
@@ -65,9 +66,22 @@ elif args == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_p
         else:
             removed = set(map(int, deleted.read_text().splitlines()))
             rows = [row for page in json.loads(Path('pages.json').read_text()) for row in page
-                    if row['id'] not in removed]
+                    if row['id'] not in removed or (row['id'] == 1 and fault == 'stale-deleted-id')]
+            if fault == 'tag-reused-after-delete':
+                tag = next(row['tag_name'] for page in json.loads(Path('pages.json').read_text())
+                           for row in page if row['id'] == 1)
+                rows.append(dict(id=2000, tag_name=tag, published_at=None, draft=True, prerelease=False))
             print(json.dumps([rows[i:i+100] for i in range(0, len(rows), 100)]))
         sys.exit(19 if fault == 'post-list-error' else 0)
+    if again and fault in ('anchor-replaced-before-delete', 'candidate-replaced-before-delete'):
+        replaced = 1000 if fault.startswith('anchor-') else 1
+        pages = json.loads(Path('pages.json').read_text())
+        for page in pages:
+            for row in page:
+                if row['id'] == replaced:
+                    row['id'] = 2000
+        print(json.dumps(pages))
+        sys.exit(0)
     print(Path('pages.json').read_text())
     sys.exit(19 if fault == 'list' else 0)
 
@@ -157,12 +171,14 @@ class RetentionTests(unittest.TestCase):
                 old_id = int(delete[3][len(RELEASES):])
                 tag = rows[old_id]
                 index = calls.index(delete)
-                self.assertEqual(calls[index-3:index], [['api', delete[3]], tag_ref(tag), MAIN],
-                                 'Expected raw tag SHA read between old Release readback and DELETE: ' + log)
-                if fault in ('delete', 'replaced-after-read', 'old-ref-error', 'invalid-old-ref'):
+                self.assertEqual(calls[index-4:index], [['api', delete[3]], tag_ref(tag), API, MAIN],
+                                 'Expected raw tag SHA and a fresh inventory before DELETE: ' + log)
+                if fault in ('delete', 'replaced-after-read'):
                     continue
                 self.assertEqual(calls[index+1], API, calls)
                 post_lists += 1
+                if fault in ('old-ref-error', 'invalid-old-ref'):
+                    continue
                 if tag not in kept_tags:
                     push = tag_delete(tag)
                     self.assertEqual(calls[index+2:index+4], [MAIN, push], calls)
@@ -174,7 +190,8 @@ class RetentionTests(unittest.TestCase):
                 self.assertNotIn(['api', RELEASES + '2001'], calls)
                 self.assertEqual(sum(c[:2] == ['api', RELEASES + 'tags/' + OLD] for c in calls), 0)
                 self.assertEqual(tag_ref(OLD) in calls, fault == 'replaced-after-read')
-            self.assertEqual(calls.count(API), (fault not in ('create', 'invalid-current-id')) + post_lists)
+            raw_ref_reads = sum(len(c) == 4 and c[:1] == ['api'] and '/git/ref/tags/' in c[1] for c in calls)
+            self.assertEqual(calls.count(API), (fault not in ('create', 'invalid-current-id')) + raw_ref_reads + post_lists)
             create = next(c for c in calls if c[:2] == ['release', 'create'])
             self.assertEqual(create[2], CURRENT)
             expected_images = json.loads((ROOT / 'user/default/build.json').read_text())['images']
@@ -236,6 +253,33 @@ class RetentionTests(unittest.TestCase):
     def test_same_tag_replacement_after_asset_verification_keeps_older_releases(self):
         result = self.replay([[release(OLD, 1), release(CURRENT, 3, id=2000)]], checked=[])
         self.assertIn('retaining all releases', result.stdout)
+
+    def test_anchor_must_still_exist_before_deleting_any_candidate(self):
+        current, old = release(CURRENT, 3), release(OLD, 1)
+        result = self.replay([[old, current]], fault='anchor-replaced-before-delete', checked=[1])
+        self.assertIn('Verified release missing or replaced in inventory', result.stderr)
+        self.assertIn('stopping cleanup', result.stdout)
+
+    def test_unavailable_post_delete_inventory_stops_further_release_deletion(self):
+        current, old, previous = release(CURRENT, 3), release(OLD, 1), release(PREVIOUS, 2)
+        result = self.replay([[old, previous, current]], [1], fault='post-list-error', kept_tags=(OLD,))
+        self.assertIn('stopping cleanup', result.stdout)
+
+    def test_deleted_id_still_listed_stops_cleanup(self):
+        current, old, previous = release(CURRENT, 3), release(OLD, 1), release(PREVIOUS, 2)
+        result = self.replay([[old, previous, current]], [1], fault='stale-deleted-id', kept_tags=(OLD,))
+        self.assertIn('deleted Release ID 1 is still listed; stopping cleanup', result.stdout)
+
+    def test_different_release_reusing_tag_only_protects_that_tag(self):
+        current, old, previous = release(CURRENT, 3), release(OLD, 1), release(PREVIOUS, 2)
+        result = self.replay([[old, previous, current]], [1, 2], fault='tag-reused-after-delete', kept_tags=(OLD,))
+        self.assertIn(f'Keeping tag {OLD}: a Release still uses it', result.stdout)
+
+    def test_candidate_replaced_in_fresh_inventory_keeps_replacement_and_prunes_other(self):
+        current, old, previous = release(CURRENT, 3), release(OLD, 1), release(PREVIOUS, 2)
+        result = self.replay([[old, previous, current]], [2], fault='candidate-replaced-before-delete',
+                             checked=[1, 2], after=[[dict(old, id=2000), current]])
+        self.assertIn(f'Release {OLD} (ID 1) is no longer eligible', result.stdout)
 
     def test_invalid_current_readback_id_prevents_listing_and_deletion(self):
         result = self.replay([[release(OLD, 1), release(CURRENT, 3)]], fault='invalid-current-id',

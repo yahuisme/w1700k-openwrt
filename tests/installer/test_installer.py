@@ -29,11 +29,19 @@ class InstallerTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix="installer-test-", dir=os.environ["TMPDIR"])
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.put("bin/busybox", Path("/usr/bin/busybox").read_bytes(), 0o755)
-        libs = subprocess.check_output(["ldd", "/usr/bin/busybox"], text=True)
-        for token in libs.split():
-            if token.startswith("/") and Path(token).is_file():
-                self.put(token, Path(token).read_bytes(), 0o755)
+        # Optional native ARM64 Installer BusyBox plus its musl from that
+        # same image, already extracted into a private fixture directory.
+        if target := os.environ.get('W1700K_INSTALLER_BUSYBOX_ROOT'):
+            target = Path(target)
+            for name in ('bin/busybox', 'lib/libc.so', 'lib/libgcc_s.so.1'):
+                self.put(name, (target / name).read_bytes(), 0o755)
+            (self.root / 'lib/ld-musl-aarch64.so.1').symlink_to('libc.so')
+        else:
+            self.put("bin/busybox", Path("/usr/bin/busybox").read_bytes(), 0o755)
+            libs = subprocess.check_output(["ldd", "/usr/bin/busybox"], text=True)
+            for token in libs.split():
+                if token.startswith("/") and Path(token).is_file():
+                    self.put(token, Path(token).read_bytes(), 0o755)
         for cmd in "sh ash head cat basename mkdir hexdump dd strings grep cut tr sed wc cp printf cmp rm awk sha256sum".split():
             (self.root / "bin" / cmd).symlink_to("busybox")
         # Ubuntu ash has a sleep builtin which bypasses PATH stubs. Override
@@ -485,15 +493,43 @@ exec /bin/busybox sh "$@"
         self.assertNotIn("ubiformat", self.calls)
 
     def test_dsd_short_read(self):
-        self.stub("dd", '''case "$*" in
-  *of=/tmp/factory-build/dsd.bin*) printf 'wan_mac=02:11:22:33:44:55\\nlan_mac=02:11:22:33:44:66\\nfan_id=F\\nserial_number=S\\n' > /tmp/factory-build/dsd.bin ;;
-  *) /bin/busybox dd "$@" ;;
+        # Retain EEPROM at the usual offset but expose an input ending one
+        # byte early solely for the DSD dd, which must not pad the short read.
+        raw = (self.root / 'dev/mtd0').read_bytes()
+        self.put('dev/short-dsd', raw[:0x401000 - 1])
+        self.stub("dd", '''case " $* " in
+  *" of=/tmp/factory-build/dsd.bin "*) shift; set -- if=/dev/short-dsd "$@";;
 esac
+exec /bin/busybox dd "$@"
 ''')
         p = self.run_installer()
         self.assertNotEqual(p.returncode, 0, p.stdout)
         self.assertIn("DSD length", p.stdout)
-        self.assertNotIn("ubiformat", self.calls)
+        self.assertEqual((self.root / 'tmp/factory-build/dsd.bin').read_bytes(), raw[0x400000:0x401000 - 1])
+        self.assertEqual(self.calls, '', p.stdout)
+
+    def test_vendor_reads_are_byte_exact_and_take_one_bounded_block_each(self):
+        raw = bytearray((self.root / 'dev/mtd0').read_bytes())
+        pattern = bytes(range(256)) * 48
+        raw[0x405002:0x406e00] = pattern[:0x1e00 - 2]
+        raw[0x400100:0x401000] = pattern[:0xf00]
+        self.put('dev/mtd0', raw)
+        self.stub('dd', '''case " $* " in
+  *" if=/dev/mtd0 "*) printf '%s\\n' "$*" >> /vendor-reads;;
+esac
+exec /bin/busybox dd "$@"
+''')
+        p = self.run_installer()
+        self.assertIn('Install complete', p.stdout)
+        self.assertEqual((self.root / 'tmp/factory-build/eeprom.bin').read_bytes(), raw[0x405000:0x406e00])
+        self.assertEqual((self.root / 'tmp/factory-build/dsd.bin').read_bytes(), raw[0x400000:0x401000])
+        self.assertEqual((self.root / 'dev/ubi0_2').read_bytes()[:0x1e00], raw[0x405000:0x406e00])
+        reads = [dict(token.split('=', 1) for token in line.split())
+                 for line in (self.root / 'vendor-reads').read_text().splitlines()]
+        self.assertEqual(reads, [dict(iflag='skip_bytes,fullblock', bs='7680', skip=str(0x405000),
+                                     count='1', **{'if': '/dev/mtd0', 'of': '/tmp/factory-build/eeprom.bin'}),
+                                 dict(iflag='skip_bytes,fullblock', bs='4096', skip=str(0x400000),
+                                     count='1', **{'if': '/dev/mtd0', 'of': '/tmp/factory-build/dsd.bin'})])
 
     def test_wrong_layout_stops_before_raw_read(self):
         self.put("sys/class/mtd/mtd2/name", "firmware\n")
@@ -613,12 +649,14 @@ nand_find_volume() { echo ubi0_7; }
         self.assertIn("reboot returned", p.stdout)
 
     def test_short_eeprom_stops_before_erase(self):
+        raw = (self.root / 'dev/mtd0').read_bytes()
         with (self.root / "dev/mtd0").open("r+b") as f:
-            f.truncate(0x405100)
+            f.truncate(0x406e00 - 1)
         p = self.run_installer()
         self.assertNotEqual(p.returncode, 0, p.stdout)
         self.assertIn("EEPROM length", p.stdout)
-        self.assertNotIn("ubiformat", self.calls)
+        self.assertEqual((self.root / 'tmp/factory-build/eeprom.bin').read_bytes(), raw[0x405000:0x406e00 - 1])
+        self.assertEqual(self.calls, '', p.stdout)
 
 
 if __name__ == "__main__":

@@ -51,6 +51,8 @@ def render_env(item, values):
         expression = match[1].strip()
         if expression in values:
             return values[expression]
+        if re.fullmatch(r'steps\.[\w.-]+', expression):
+            return ''  # An unavailable step output is empty in Actions.
         expression = re.sub(r'steps\.[\w.-]+', lambda m: repr(values.get(m[0], '')), expression)
         result = eval(expression.replace('&&', ' and ').replace('||', ' or '), {'__builtins__': {}})
         if not isinstance(result, bool):
@@ -187,11 +189,13 @@ class WorkflowTests(unittest.TestCase):
             output = base / 'output'
             env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output))
             def run(name):
-                block = render(step(name)['run'], {'steps.dl_restore.outputs.matched-key': MATRIX['dl'] + 'old'})
+                item = step(name)
+                values = {'steps.download.outputs.matched-key': MATRIX['dl'] + 'old'}
+                block = render(item['run'], values)
                 if name == 'Prepare build environment':
                     block = block.split('[ -f "user/default/config.diff" ]', 1)[0]
                 result = subprocess.run(['bash', '-e', '-c', 'sudo() { "$@"; };\n' + block],
-                                        cwd=base, env=env, capture_output=True, text=True)
+                                        cwd=base, env=dict(env, **render_env(item, values)), capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
             run('Prepare build environment')
             run('Check download cache changes')

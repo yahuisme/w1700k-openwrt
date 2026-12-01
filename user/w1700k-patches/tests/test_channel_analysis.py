@@ -47,6 +47,12 @@ class Node {
   child.remove(); // DOM appendChild moves an existing node rather than cloning it.
   this.childNodes.push(child); child.parentNode = this; return child;
  }
+ insertBefore(child, reference) {
+  child.remove();
+  const index = this.childNodes.indexOf(reference);
+  if (index < 0) throw new Error('reference is not a child');
+  this.childNodes.splice(index, 0, child); child.parentNode = this; return child;
+ }
  removeChild(child) {
   this.childNodes.splice(this.childNodes.indexOf(child), 1); child.parentNode = null;
  }
@@ -57,6 +63,10 @@ class Node {
  get lastElementChild() { return this.childNodes.at(-1); }
  get textContent() {
   return (this.attrs.text || '') + this.childNodes.map(c => c.textContent).join('');
+ }
+ set textContent(value) {
+  while (this.childNodes.length) this.childNodes[0].remove();
+  this.attrs.text = String(value);
  }
  cloneNode() { return new Node(this.tag, this.attrs, this.childNodes.map(c=>c.cloneNode())); }
 }
@@ -94,6 +104,12 @@ const flatten = value => value instanceof Node ? value.textContent :
  view.render(loaded);
  view.active_tab = radioName + configuredBand.replace('g', '');
  const radio = view.radios[view.active_tab], snapshots = [];
+ const nodeIds = new WeakMap();
+ const nodeId = node => {
+  if (!nodeIds.has(node)) nodeIds.set(node, ++nodeId.next);
+  return nodeIds.get(node);
+ };
+ nodeId.next = 0;
  if (fixture.holdScan) {
   frame = {};
   let completed = false, infoDone = false;
@@ -112,17 +128,19 @@ const flatten = value => value instanceof Node ? value.textContent :
  }
  for (frame of fixture.frames) {
   await runtime.run(view.handleScanRefresh());
+  const groups = radio.graph.graph.firstElementChild.childNodes.filter(n => n.tag == 'g');
   snapshots.push({
    rows: radio.table.rows.map(row => row.map(flatten)),
    cache: Object.fromEntries(Object.entries(radio.scanCache).map(([key, value]) =>
     [key, {data: structuredClone(value.data), hasGraph: !!value.graph,
      hasMain: Object.hasOwn(value.graph || {}, 'main')}])),
-   groups: radio.graph.graph.firstElementChild.childNodes.filter(n => n.tag == 'g').map(n => n.textContent),
-   mainOwners: radio.graph.graph.firstElementChild.childNodes.filter(n => n.tag == 'g')
+   groups: groups.map(n => n.textContent),
+   mainOwners: groups
     .flatMap(n => n.childNodes.filter(c => c.attrs.style === 'fill:url(#GradientVerticalCenteredBlack)')
      .map(() => n.textContent)),
-   points: radio.graph.graph.firstElementChild.childNodes.filter(n => n.tag == 'g')
-    .flatMap(n => n.childNodes.filter(c => c.tag == 'polyline').map(c => c.attrs.points))
+   points: groups.flatMap(n => n.childNodes.filter(c => c.tag == 'polyline').map(c => c.attrs.points)),
+   ...(fixture.trackNodes && {nodes: groups.map(g => [nodeId(g),
+    ...g.childNodes.map(c => [c.tag, nodeId(c)])])})
   });
  }
  console.log(JSON.stringify({calls, enumerations:runtime.enumerations(),
@@ -403,6 +421,92 @@ class RealChannelAnalysisTests(unittest.TestCase):
         self.assertTrue(restored['cache'][bssid]['hasMain'])
         self.assertNotEqual(before['points'][-1], restored['points'][-1])
         self.assertEqual(restored, wide_control)
+
+    def test_disjoint_vht_segments_draw_both_and_remove_only_surplus_on_refresh(self):
+        first = dict(bssid='02:00:00:00:05:01', ssid='Wide neighbor', band=5,
+                     channel=36, mhz=5180, signal=-67, mode='Master',
+                     vht_operation=dict(channel_width=80, center_freq_1=42, center_freq_2=0))
+        second = {**first, 'channel': 149, 'mhz': 5745, 'vht_operation': dict(
+            channel_width=80, center_freq_1=155, center_freq_2=0)}
+        wave2 = {**first, 'vht_operation': dict(channel_width=80, center_freq_1=42, center_freq_2=155)}
+        legacy = {**first, 'vht_operation': dict(channel_width=8080, center_freq_1=42, center_freq_2=155)}
+
+        def scan(*results, track=False):
+            return self.replay(radio='radio1', band='5g', trackNodes=track,
+                               frames=[{'scan': [res]} for res in results])['snapshots']
+
+        left, right = scan(first, second)
+        self.assertNotEqual(left['points'][0], right['points'][0])
+        missing = {**wave2, 'vht_operation': dict(channel_width=80, center_freq_1=42, center_freq_2=171)}
+        adjacent = {**wave2, 'vht_operation': dict(channel_width=80, center_freq_1=42, center_freq_2=58)}
+        wide, repeated, narrow, restored, unavailable, touching = scan(
+            wave2, wave2, first, legacy, missing, adjacent, track=True)
+        for snapshot in (wide, repeated, restored):
+            self.assertEqual(snapshot['rows'][0][3], '80+80 MHz')
+            self.assertEqual(snapshot['groups'], [first['ssid']])
+            self.assertEqual(snapshot['mainOwners'], [first['ssid']])
+            self.assertEqual(snapshot['points'], [left['points'][0], right['points'][0], left['points'][1]])
+        self.assertEqual(narrow['rows'][0][3], '80 MHz')
+        self.assertEqual(narrow['points'], left['points'])
+        self.assertEqual(wide['nodes'], repeated['nodes'])
+        group, outline1, outline2, label, primary = wide['nodes'][0]
+        self.assertEqual(narrow['nodes'], [[group, outline1, label, primary]])
+        self.assertEqual(restored['nodes'][0][:2], [group, outline1])
+        self.assertEqual(restored['nodes'][0][-2:], [label, primary])
+        self.assertNotEqual(restored['nodes'][0][2], outline2)
+        self.assertEqual(unavailable['points'], left['points'])
+        self.assertEqual(touching['points'], left['points'])
+
+    def test_he_and_local_two_segment_inputs_match_single_80mhz_controls(self):
+        base = dict(bssid='02:00:00:00:06:01', channel=37, band=6, mhz=6135,
+                    signal=-10, mode='Master')
+        first = {**base, 'he_operation': dict(channel_width=80, center_freq_1=39, center_freq_2=0)}
+        second = {**base, 'channel': 69, 'mhz': 6295,
+                  'he_operation': dict(channel_width=80, center_freq_1=71, center_freq_2=0)}
+        split = {**base, 'he_operation': dict(channel_width=160, center_freq_1=39, center_freq_2=71)}
+        local = dict(bssid=base['bssid'], channel=37, frequency=6135, htmode='HE80+80',
+                     center_chan1=39, center_chan2=71, mode='Master')
+        left, right, he = self.replay(frames=[{'scan': [res]} for res in (first, second, split)])['snapshots']
+        info = self.replay(frames=[{'info': local}])['snapshots'][0]
+        for snapshot in (he, info):
+            self.assertEqual(snapshot['rows'][0][3], '80+80 MHz')
+            self.assertEqual(snapshot['points'], [left['points'][0], right['points'][0], left['points'][1]])
+
+    def test_contiguous_scan_widths_use_only_the_full_width_center(self):
+        first = dict(bssid='02:00:00:00:05:01', ssid='Neighbor', channel=36, mhz=5180,
+                     band=5, signal=-67, mode='Master')
+        legacy = {**first, 'vht_operation': dict(channel_width=160, center_freq_1=50, center_freq_2=0)}
+        wave2 = {**first, 'vht_operation': dict(channel_width=80, center_freq_1=42, center_freq_2=50)}
+        contiguous5 = self.replay(radio='radio1', band='5g',
+            frames=[{'scan': [res]} for res in (legacy, wave2)])['snapshots']
+        self.assertEqual(len(contiguous5[1]['points']), 2)
+        self.assertEqual(contiguous5[1]['points'], contiguous5[0]['points'])
+
+        six = {**first, 'band': 6, 'channel': 37, 'mhz': 6135, 'signal': -10}
+        he = {**six, 'he_operation': dict(channel_width=160, center_freq_1=39, center_freq_2=47)}
+        eht = {**he, 'eht_operation': dict(channel_width=320, center_freq_1=47, center_freq_2=31)}
+        he_scan, eht_scan = self.replay(frames=[{'scan': [res]} for res in (he, eht)])['snapshots']
+        he_info, eht_info = self.replay(frames=[
+            {'info': dict(bssid='02:00:00:00:06:00', channel=37, frequency=6135,
+                                 center_chan1=center, htmode=mode, mode='Master')}
+            for center, mode in ((47, 'HE160'), (31, 'EHT320'))])['snapshots']
+        for scan, info, width in ((he_scan, he_info, '160 MHz'), (eht_scan, eht_info, '320 MHz')):
+            self.assertEqual(scan['rows'][0][3], width)
+            self.assertEqual(len(scan['points']), 2)
+            self.assertEqual(scan['points'], info['points'])
+
+    def test_same_bssid_refresh_updates_label_and_hidden_fallback_in_place(self):
+        bssid = '02:00:00:00:05:01'
+        ap = dict(bssid=bssid, ssid='Before', channel=36, mhz=5180, band=5,
+                  signal=-67, mode='Master')
+        renamed = {**ap, 'ssid': 'Renamed <network>'}
+        hidden = {key: value for key, value in ap.items() if key != 'ssid'}
+        snapshots = self.replay(radio='radio1', band='5g', trackNodes=True,
+            frames=[{'scan': [res]} for res in (ap, renamed, hidden)])['snapshots']
+        for snapshot, label in zip(snapshots, (ap['ssid'], renamed['ssid'], bssid)):
+            self.assertEqual(snapshot['groups'], [label])
+            self.assertEqual(snapshot['nodes'], snapshots[0]['nodes'])
+            self.assertEqual(snapshot['points'], snapshots[0]['points'])
 
     def test_local_bssid_change_replaces_graph_without_duplicating_neighbors(self):
         local = dict(bssid='02:00:00:00:06:00', channel=1, frequency=5955,

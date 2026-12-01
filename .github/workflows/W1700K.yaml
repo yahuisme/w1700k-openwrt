@@ -165,15 +165,42 @@ jobs:
 
 
     - name: Download sources
+      id: download
+      env:
+        RESTORED_DL_KEY: ${{ steps.dl_restore.outputs.matched-key }}
       run: |
         # Restore host tools before download; keep cold download work for compilation.
-        # shellcheck disable=SC2016
-        docker_exec DK bash -e -c '
-          cd $DK_OPENWRT
-          umask 022
-          git config --global tar.umask 0022
-          make download -j8 || exit 1
-        '
+        download_sources() {
+          # shellcheck disable=SC2016
+          docker_exec DK bash -e -c '
+            cd "$DK_OPENWRT"
+            umask 022
+            git config --global tar.umask 0022
+            make download -j8
+          '
+        }
+        matched=${RESTORED_DL_KEY:-}
+        if [ -z "$matched" ]; then
+          download_sources
+        else
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          set -o pipefail
+          if download_sources 2>&1 | tee "$log"; then
+            :
+          else
+            statuses=("${PIPESTATUS[@]}")
+            [ "${statuses[1]}" = 0 ] || exit "${statuses[1]}"
+            # The native downloader removes the mismatched file before failing.
+            if ! grep -Eq '^Hash of the local file .+ does not match \(file: [[:xdigit:]]+, requested: [[:xdigit:]]+\) - deleting download\.$' "$log"; then
+              exit "${statuses[0]}"
+            fi
+            echo '::warning::Restored download did not match the recipe; retrying native download once.'
+            download_sources
+            matched=
+          fi
+        fi
+        printf 'matched-key=%s\n' "$matched" >> "$GITHUB_OUTPUT"
 
     - name: Compile firmware
       env:
@@ -222,10 +249,12 @@ jobs:
     - name: Check download cache changes
       id: dl_changed
       continue-on-error: true
+      env:
+        RESTORED_DL_KEY: ${{ steps.download.outputs.matched-key }}
       run: |
         echo 'save=false' >> "$GITHUB_OUTPUT"
         # shellcheck disable=SC2024
-        sudo python3 scripts/dlcache.py check dlcache "$RUNNER_TEMP/dlcache-before.json" --restored '${{ steps.dl_restore.outputs.matched-key }}' > "$RUNNER_TEMP/dlcache-check"
+        sudo python3 scripts/dlcache.py check dlcache "$RUNNER_TEMP/dlcache-before.json" --restored "${RESTORED_DL_KEY:-}" > "$RUNNER_TEMP/dlcache-check"
         cat "$RUNNER_TEMP/dlcache-check" >> "$GITHUB_OUTPUT"
 
     # One standard writer: total 10 GB including legacy entries and margin.
@@ -390,11 +419,12 @@ jobs:
         # Recheck before pruning, before removing older standard releases.
         current_main
         # Only remove older releases after a complete inventory read.
-        list_releases() {
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100"
+        refresh_releases() {
+          releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100") &&
+            eligible=$(python3 scripts/release_retention.py "$SYSTEM" "$VERSION" "$release_id" <<< "$releases")
         }
-        if releases=$(list_releases) &&
-          older=$(python3 scripts/release_retention.py "$SYSTEM" "$VERSION" "$release_id" <<< "$releases"); then
+        if refresh_releases; then
+          older=$eligible
           while IFS=$'\t' read -r old_id tag publication; do
             [ -n "$old_id" ] || continue
             endpoint="repos/$GITHUB_REPOSITORY/releases/$old_id"
@@ -409,20 +439,35 @@ jobs:
               echo "::warning::Skipping tag $tag: could not read its ref SHA"
               tag_sha=''
             fi
+            if ! refresh_releases; then
+              echo '::warning::Release inventory unavailable or inconsistent; stopping cleanup'
+              break
+            fi
+            candidate="$old_id"$'\t'"$tag"$'\t'"$publication"
+            if [[ $'\n'"$eligible"$'\n' != *$'\n'"$candidate"$'\n'* ]]; then
+              echo "::warning::Release $tag (ID $old_id) is no longer eligible; retaining it"
+              continue
+            fi
             current_main
             # Bind deletion to the same ID even if the tag now points to a replacement Release.
             if ! gh api --method DELETE "$endpoint"; then
               echo "::warning::Failed to delete release $tag (ID $old_id)"
               continue
             fi
-            [ -n "$tag_sha" ] || continue
-            if ! remaining=$(list_releases) ||
-              ! python3 scripts/release_retention.py "$SYSTEM" "$VERSION" "$release_id" <<< "$remaining" >/dev/null ||
-              ! in_use=$(jq -r --arg tag "$tag" 'any(.[][]; .tag_name == $tag)' <<< "$remaining"); then
-              echo "::warning::Keeping tag $tag: Release inventory unavailable"
-              continue
+            if ! refresh_releases ||
+              ! tag_state=$(jq -r --arg id "$old_id" --arg tag "$tag" '
+                if any(.[][]; (.id | tostring) == $id) then "stale"
+                elif any(.[][]; .tag_name == $tag) then "in-use"
+                else "unused" end' <<< "$releases"); then
+              echo "::warning::Keeping tag $tag: Release inventory unavailable or inconsistent; stopping cleanup"
+              break
             fi
-            if [ "$in_use" != false ]; then
+            if [ "$tag_state" = stale ]; then
+              echo "::warning::Keeping tag $tag: deleted Release ID $old_id is still listed; stopping cleanup"
+              break
+            fi
+            [ -n "$tag_sha" ] || continue
+            if [ "$tag_state" != unused ]; then
               echo "::warning::Keeping tag $tag: a Release still uses it"
               continue
             fi

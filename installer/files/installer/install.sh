@@ -213,7 +213,8 @@ get_factory_eeprom() {
   fi
 
   log "found factory partition at offset $(printf %08x $((off)))"
-  dd if=/dev/mtd0 bs=1 skip="$off" count="$eeprom_len" of="$eeprom_dump" ||
+  # Seek in bytes and read at most one field, without padding a short read.
+  dd if=/dev/mtd0 iflag=skip_bytes,fullblock bs="$eeprom_len" skip="$off" count=1 of="$eeprom_dump" ||
     factory_read_failed "$?" "EEPROM data" "$off"
 }
 
@@ -223,7 +224,7 @@ get_factory_macs() {
 
   [ -d "$FACTORY_TMP" ] || mkdir -p "$FACTORY_TMP"
 
-  dd if=/dev/mtd0 of="$DSD_BIN" bs=1 skip="$dsd_off" count="$dsd_len" 2>/dev/null ||
+  dd if=/dev/mtd0 of="$DSD_BIN" iflag=skip_bytes,fullblock bs="$dsd_len" skip="$dsd_off" count=1 2>/dev/null ||
     factory_read_failed "$?" "DSD data" "$dsd_off"
   [ "$(wc -c < "$DSD_BIN")" -eq "$dsd_len" ] || die "DSD length mismatch"
   strings "$DSD_BIN" > "$DSD_STR"

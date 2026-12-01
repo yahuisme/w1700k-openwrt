@@ -42,6 +42,11 @@ make() {
             [ "$(umask)" = "$EXPECTED_UMASK" ] || return 96
             if [ "$EXPECTED_UMASK" = 0022 ]; then [ -f "$DK_OPENWRT/tar-umask" ] || return 95; fi
             printf 'download\n' >> "$LOG"
+            if [ -f dl/invalid ]; then
+                rm dl/invalid
+                echo 'Hash of the local file fixture.tar does not match (file: aa, requested: bb) - deleting download.' >&2
+                return 19
+            fi
             [ "$FAIL_DOWNLOAD" = false ] || return 19
             mkdir -p build_dir/host staging_dir/host/bin dl
             touch build_dir/host/download-stamp
@@ -122,6 +127,35 @@ class DownloadWorkflowTests(unittest.TestCase):
                 self.assertNotIn('Compile firmware', executed)
                 self.assertEqual(calls[-1], 'download')
 
+    def test_only_a_restored_local_hash_mismatch_retries_once(self):
+        for restored, mismatch, failure, calls, status, output in (
+            ('dl-fixture', False, False, 1, 0, 'matched-key=dl-fixture\n'),
+            ('dl-fixture', True, False, 2, 0, 'matched-key=\n'),
+            ('dl-fixture', False, True, 1, 19, ''),
+            ('dl-fixture', True, True, 2, 19, ''),
+            ('', True, False, 1, 19, ''),
+        ):
+            with self.subTest(restored=restored, mismatch=mismatch, failure=failure), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                dl = root / 'dl'
+                dl.mkdir()
+                (dl / 'healthy').write_text('keep\n')
+                if mismatch:
+                    (dl / 'invalid').touch()
+                outputs = root / 'outputs'
+                outputs.touch()
+                download = step('Download sources')
+                values = {'steps.dl_restore.outputs.matched-key': restored}
+                env = dict(os.environ, DK_OPENWRT=tmp, LOG=str(root / 'calls'), EXPECTED_UMASK='0022',
+                           FAIL_DOWNLOAD=str(failure).lower(), GITHUB_OUTPUT=str(outputs),
+                           **render_env(download, values))
+                result = subprocess.run(['bash', '-e', '-c', PREFIX + download['run']],
+                                        cwd=root, env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertEqual((root / 'calls').read_text().splitlines(), ['download'] * calls)
+                self.assertEqual(outputs.read_text(), output)
+                self.assertEqual((dl / 'healthy').read_text(), 'keep\n')
+
     def test_download_preserves_profile_config_and_cache_key_inputs(self):
         def module(name):
             spec = importlib.util.spec_from_file_location(name, ROOT / ('scripts/' + name + '.py'))
@@ -155,7 +189,8 @@ class DownloadWorkflowTests(unittest.TestCase):
             before = keys()
             protected = {p.relative_to(root): p.read_bytes() for p in root.rglob('*')
                          if p.is_file() and '.git' not in p.parts}
-            env = dict(os.environ, DK_OPENWRT=tmp, LOG=str(root / 'calls'), FAIL_DOWNLOAD='false', EXPECTED_UMASK='0022')
+            env = dict(os.environ, DK_OPENWRT=tmp, LOG=str(root / 'calls'), FAIL_DOWNLOAD='false',
+                       EXPECTED_UMASK='0022', GITHUB_OUTPUT=str(root / 'outputs'))
             result = subprocess.run(['bash', '-eo', 'pipefail', '-c', PREFIX + step('Download sources')['run']],
                                     cwd=root, env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)

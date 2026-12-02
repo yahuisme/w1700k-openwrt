@@ -322,6 +322,30 @@ class RealChannelAnalysisTests(unittest.TestCase):
                 self.assertTrue(snapshot['points'])
                 self.assertNotRegex(' '.join(snapshot['points']), r'NaN|undefined')
 
+    def test_unknown_local_width_removes_only_local_graph_and_can_recover(self):
+        local = dict(bssid='02:00:00:00:02:00', channel=6, frequency=2437,
+                     center_chan1=8, htmode='HT40', mode='Master')
+        neighbor = dict(bssid='02:00:00:00:02:01', ssid='Neighbor', band=2,
+                        channel=11, frequency=2462, signal=-67, mode='Master')
+        frames = [{'info': local, 'scan': [neighbor]}]
+        frames.extend({'info': {**local, 'htmode': mode, 'center_chan1': 6}}
+                      for mode in ('NOHT', 'HT20-invalid'))
+        frames.append({'info': local})
+        before, noht, malformed, restored = self.replay(
+            radio='radio0', band='2g', trackNodes=True, frames=frames)['snapshots']
+        self.assertEqual(before['rows'][0][3], '40 MHz')
+        self.assertEqual(before['mainOwners'], ['Local Interface'])
+        for snapshot in (noht, malformed):
+            self.assertEqual(snapshot['rows'][0][2:4], ['6', 'Unknown'])
+            self.assertEqual(snapshot['groups'], ['Neighbor'])
+            self.assertEqual(snapshot['nodes'], [before['nodes'][1]])
+            self.assertEqual(snapshot['points'], [before['points'][-1]])
+            self.assertFalse(snapshot['cache'][local['bssid']]['hasGraph'])
+            self.assertTrue(snapshot['cache'][neighbor['bssid']]['data']['stale'])
+        self.assertCountEqual(restored['points'], before['points'])
+        self.assertCountEqual(restored['groups'], before['groups'])
+        self.assertEqual(restored['mainOwners'], before['mainOwners'])
+
     def test_repeated_info_does_not_duplicate_local_graph_or_cache(self):
         local = dict(bssid='02:00:00:00:06:00', channel=37, frequency=6135,
                      center_chan1=31, htmode='EHT320', mode='Master')

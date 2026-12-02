@@ -10,7 +10,7 @@ from test_cache_workflow import STEPS, step, render, render_env, MATRIX
 import test_release_safety as release
 from test_cache_workflow import ROOT
 from test_cache_helper import GH, entry
-from record_fixture import prepare, READBACK
+from record_fixture import prepare, DRAFT_API, CURRENT_ID, PUBLIC
 from test_release_retention import tag_delete
 
 
@@ -56,14 +56,17 @@ class PublishOrderTests(unittest.TestCase):
                     (base / '.config').write_text('invalid target\n')
                 (base / 'bin').mkdir()
                 gh = base / 'bin/gh'
-                gh.write_text('''#!/bin/bash
-printf '%s\\n' "$*" >> "$LOG"
-case "$1 $2" in
-  'api --paginate') printf '[[]]\\n' ;;
-  'api '*) printf '%s\\n' "$GITHUB_SHA" ;;
-  'release create') [ "$FAULT" != 'Publish firmware and prune releases' ] ;;
-  *) exit 99 ;;
-esac
+                gh.write_text('#!/usr/bin/env python3\nimport json, os, sys\nfrom pathlib import Path\n'
+                              'args = sys.argv[1:]\n'
+                              'with Path(os.environ["LOG"]).open("a") as f: f.write(" ".join(args) + "\\n")\n'
+                              + DRAFT_API + '''
+current_release_call(args, os.environ['FAULT'])
+if args == API:
+    print('[[]]')
+elif args[-2:] == ['--jq', '.object.sha']:
+    print(os.environ['GITHUB_SHA'])
+else:
+    sys.exit(99)
 ''')
                 gh.chmod(0o755)
                 cc = base / 'staging_dir/host/bin/ccache'
@@ -84,7 +87,9 @@ python3() {
   # Installer build is an external build boundary; fixture already contains all three members.
   if [ "$1" = /cache-scripts/build_installer.py ]; then [ "$FAULT" != 'Build installer' ]; return; fi
   [ "$STEP_NAME" != "$FAULT" ] || [ "$STEP_NAME" = 'Publish firmware and prune releases' ] || return 23
-  if [ "$1" = scripts/validate_firmware.py ] || [ "$1" = scripts/verify_staged.py ]; then command python3 "$@"; return; fi
+  case "$1" in
+    scripts/validate_firmware.py|scripts/verify_staged.py|scripts/verify_release.py) command python3 "$@"; return;;
+  esac
   [ "$STEP_NAME" != "$FAULT" ] || [ "$STEP_NAME" = 'Publish firmware and prune releases' ] || return 23
   if [ "$2" = admit ]; then printf 'save=true\\n' >> "$GITHUB_OUTPUT"; else printf 'save=true\\n'; fi
 }
@@ -240,23 +245,13 @@ class CachePublicationIntegrationTests(unittest.TestCase):
             old = [entry(i, MATRIX[tier] + 'old') for i, tier in enumerate(('cc', 'tc', 'dl'), 1)]
             state.write_text(json.dumps(dict(entries=old, calls=[], reads=0,
                                              fail_reads=[2] if fault == 'readback' else [])))
-            gh = GH.replace("if a == ['api', '--paginate'", """if a[:2] == ['api', 'repos/fixture/repo/git/ref/heads/main']:
-    p.write_text(json.dumps(s)); print(os.environ['GITHUB_SHA']); sys.exit(0)
-elif a[0] == 'api' and '/releases/tags/' in a[1]:
-    p.write_text(json.dumps(s))
-""" + READBACK + """
-    sys.exit(0)
+            gh = GH.replace("if a == ['api', '--paginate'", DRAFT_API + """
+p.write_text(json.dumps(s))
+current_release_call(a, os.environ['FAULT'])
+if a[:2] == ['api', 'repos/fixture/repo/git/ref/heads/main']:
+    print(os.environ['GITHUB_SHA']); sys.exit(0)
 elif len(a) == 4 and a[0] == 'api' and '/git/ref/tags/' in a[1] and a[2:] == ['--jq', '.object.sha']:
-    p.write_text(json.dumps(s)); print('c'*40); sys.exit(0)
-elif a[0] == 'api' and '/git/ref/tags/' in a[1]:
-    p.write_text(json.dumps(s))
-    print(json.dumps(dict(object=dict(type='commit',sha=os.environ['GITHUB_SHA'])))); sys.exit(0)
-elif a[:2] == ['release', 'create']:
-    if os.environ['FAULT'] == 'post-create-corruption':
-        image = next(Path('firmware').glob('*sysupgrade.itb'))
-        raw = image.read_bytes()
-        image.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
-    p.write_text(json.dumps(s)); sys.exit(19 if os.environ['FAULT']=='publish' else 0)
+    print('c'*40); sys.exit(0)
 elif a == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']:
     current = Path('firmware/version.txt').read_text().strip()
     old = current.rsplit('-r', 1)[0] + '-r1-24.01.01_08.00.00'
@@ -363,11 +358,22 @@ export -f make docker_exec sudo git
                     continue
                 executed.append(name)
                 if 'run' in item:
-                    shell = ['bash', '-e'] if name == 'Publish firmware and prune releases' else ['bash', '-eo', 'pipefail']
+                    publishing = name == 'Publish firmware and prune releases'
+                    shell = ['bash', '-e'] if publishing else ['bash', '-eo', 'pipefail']
+                    staged = ({p: p.read_bytes() for p in (base / 'firmware').glob('*.itb')}
+                              if publishing and fault == 'post-create-corruption' else None)
                     result = subprocess.run(shell + ['-c', prefix + render(item['run'], values)],
                                             cwd=base, env=dict(env, **render_env(item, values)), text=True, capture_output=True)
                     rc = result.returncode
                     logs.append(name + '\n' + result.stdout + result.stderr)
+                    if staged is not None:
+                        snapshot = base / 'draft-assets' / str(CURRENT_ID)
+                        self.assertCountEqual([p.name for p in snapshot.iterdir()], [p.name for p in staged])
+                        for path, original in staged.items():
+                            self.assertEqual(path.read_bytes(), original, path.name)
+                            expected = (bytes([original[0] ^ 1]) + original[1:]
+                                        if path.name == release.IMAGE else original)
+                            self.assertEqual((snapshot / path.name).read_bytes(), expected, path.name)
                 else:
                     self.assertIn(item['uses'], ('actions/cache/save@v6', 'actions/upload-artifact@v7'))
                     rc = 23 if ((fault == 'save' and item['uses'] == 'actions/cache/save@v6') or
@@ -436,6 +442,7 @@ export -f make docker_exec sudo git
                     self.assertEqual(outcomes['Validate and stage firmware'], 'skipped', log)
                 creates = [call for call in inventory['calls'] if call[:2] == ['release', 'create']]
                 self.assertEqual(bool(creates), published, log)
+                self.assertEqual(PUBLIC in inventory['calls'], published and fault != 'publish', log)
                 self.assertEqual(release_deletes(inventory['calls']),
                                  [['api', '--method', 'DELETE', 'repos/fixture/repo/releases/1']]
                                  if published and fault != 'publish' else [], log)
@@ -488,7 +495,10 @@ export -f make docker_exec sudo git
 
     def test_same_size_uploaded_mutation_fails_frozen_digest_before_retention(self):
         outcomes, _, inventory, log = self.replay('post-create-corruption')
-        self.assertTrue(any(call[:2] == ['release', 'create'] for call in inventory['calls']), log)
+        create, = (call for call in inventory['calls'] if call[:2] == ['release', 'create'])
+        self.assertIn('--draft', create, log)
+        self.assertFalse(any(call[:3] == ['api', '--method', 'PATCH']
+                             for call in inventory['calls']), log)
         self.assertFalse(release_deletes(inventory['calls']), log)
         self.assertEqual(outcomes['Publish firmware and prune releases'], 'failure', log)
         self.assertIn('Release asset digest mismatch', log)

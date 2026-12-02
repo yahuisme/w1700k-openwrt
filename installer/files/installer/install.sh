@@ -71,6 +71,18 @@ verify_payloads() {
   (cd "$INSTALLER_DIR" && sha256sum -c "$PAYLOAD_MANIFEST") || die "Payload digest verification failed"
 }
 
+check_readback_tool() (
+  # Exercise the same cmp -n used on the NAND readback, on private RAM files.
+  local scratch status=0
+  scratch="$(mktemp -d /tmp/installer-cmp.XXXXXX)" || exit 1
+  trap 'rm -rf "$scratch"' EXIT
+  printf 'ab' > "$scratch/expected" && printf 'abd' > "$scratch/readback" || exit 1
+  cmp -n 2 "$scratch/expected" "$scratch/readback" >/dev/null 2>&1 || exit 1
+  printf 'axd' > "$scratch/readback" || exit 1
+  cmp -n 2 "$scratch/expected" "$scratch/readback" >/dev/null 2>&1 || status=$?
+  [ "$status" -eq 1 ]
+)
+
 check_mtd() {
   local node="/sys/class/mtd/$1"
   local name size offset
@@ -376,6 +388,8 @@ require_file "$SYSUPGRADE_IMAGE"
 verify_payloads
 stage "load upgrade helpers"
 load_upgrade_helpers
+stage "verify readback tool"
+check_readback_tool || die "cmp -n capability check failed"
 
 if ! prompt_confirm; then
   log "User aborted."

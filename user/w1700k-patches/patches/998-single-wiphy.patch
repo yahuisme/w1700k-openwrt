@@ -14,6 +14,7 @@ Keep the wide-channel highlight inside its owning SVG group and drop it
 from both the DOM and graph cache when that BSSID narrows to 20 MHz.
 Draw each separated 80 MHz segment independently; contiguous 160/320 MHz
 use a single full-width center. Refresh the existing label on SSID changes.
+Keep unknown local channel widths in the table without drawing geometry.
 ---
 --- a/htdocs/luci-static/resources/view/status/channel_analysis.js
 +++ b/htdocs/luci-static/resources/view/status/channel_analysis.js
@@ -170,9 +171,15 @@ use a single full-width center. Refresh the existing label on SSID changes.
  				if (scanCache[local_wifi.bssid] == null)
  					scanCache[local_wifi.bssid] = {};
  
-@@ -230,9 +249,10 @@
- 					const chan_width_text = local_wifi.htmode.replace(/[EV]*H[TE]/,''); /* Handle HT VHT HE EHT */
- 					let chan_width = parseInt(chan_width_text)/10;
+@@ -227,27 +246,37 @@
+ 
+ 				if (chan_analysis.offset_tbl[local_wifi.channel] != null && local_wifi.center_chan1) {
+ 					const center_channels = [local_wifi.center_chan1];
+-					const chan_width_text = local_wifi.htmode.replace(/[EV]*H[TE]/,''); /* Handle HT VHT HE EHT */
+-					let chan_width = parseInt(chan_width_text)/10;
++					/* iwinfo reports NOHT for multiple widths, including 20 MHz non-HT. */
++					const mode = /^(?:HT(20|40)|VHT(20|40|80\+80|80|160)|HE(20|40|80\+80|80|160)|EHT(20|40|80\+80|80|160|320))$/.exec(local_wifi.htmode);
++					const chan_width_text = mode && (mode[1] || mode[2] || mode[3] || mode[4]);
  
 -					if (local_wifi.center_chan2) {
 +					/* nl80211 supplies a second center only for noncontiguous 80+80. */
@@ -183,7 +190,32 @@ use a single full-width center. Refresh the existing label on SSID changes.
  					}
  
  					local_wifi.signal = -10;
-@@ -326,8 +346,8 @@
+ 					local_wifi.ssid = 'Local Interface';
+ 					q = Math.min((local_wifi.signal + 110) / 70 * 100, 100);
+ 
+-					this.add_wifi_to_graph(chan_analysis, local_wifi, scanCache, center_channels, chan_width);
++					if (chan_width_text) {
++						const chan_width = chan_width_text == '80+80' ? 8 : Number(chan_width_text) / 10;
++						this.add_wifi_to_graph(chan_analysis, local_wifi, scanCache, center_channels, chan_width);
++					} else {
++						const entry = scanCache[local_wifi.bssid];
++						entry.graph?.group.remove();
++						delete entry.graph;
++						entry.color ??= random.derive_color(local_wifi.bssid);
++					}
+ 					rows.push([
+ 						this.render_signal_badge(q, local_wifi.signal),
+ 						[
+ 							E('span', { 'style': 'color:'+scanCache[local_wifi.bssid].color }, '⬤ '),
+ 							local_wifi.ssid
+ 						],
+ 						'%d'.format(local_wifi.channel),
+-						'%h MHz'.format(chan_width_text),
++						chan_width_text ? '%h MHz'.format(chan_width_text) : _('Unknown'),
+ 						'%h'.format(local_wifi.mode),
+ 						'%h'.format(local_wifi.bssid)
+ 					]);
+@@ -326,8 +355,8 @@
  							if (diff == 8) {
  								chan_width = 16;
  								res.channel_width = "160 MHz";
@@ -194,7 +226,7 @@ use a single full-width center. Refresh the existing label on SSID changes.
  								chan_width = 8;
  								res.channel_width = "80+80 MHz";
  								center_channels.push(res.vht_operation.center_freq_2);
-@@ -336,7 +356,9 @@
+@@ -336,7 +365,9 @@
  					} else if (res.vht_operation.channel_width == 8080) {
  						res.channel_width = "80+80 MHz";
  						chan_width = 8;
@@ -205,7 +237,7 @@ use a single full-width center. Refresh the existing label on SSID changes.
  					} else if (res.vht_operation.channel_width == 160) {
  						res.channel_width = "160 MHz";
  						chan_width = 16;
-@@ -344,6 +366,7 @@
+@@ -344,6 +375,7 @@
  				}
  
  				if (res.he_operation?.channel_width > 20) {
@@ -213,7 +245,7 @@ use a single full-width center. Refresh the existing label on SSID changes.
  					center_channels[0] = res.he_operation.center_freq_1;
  					chan_width = res.he_operation.channel_width / 10;
  					switch (res.he_operation.channel_width) {
-@@ -353,17 +376,28 @@
+@@ -353,17 +385,28 @@
  						case 80:
  							res.channel_width = "80 MHz";
  							break;
@@ -245,7 +277,7 @@ use a single full-width center. Refresh the existing label on SSID changes.
  				}
  
  				this.add_wifi_to_graph(chan_analysis, res, scanCache, center_channels, chan_width);
-@@ -453,6 +487,14 @@
+@@ -453,6 +496,14 @@
  
  			for (let band in bands) {
  				if (bands[band].channels.length == 0)
@@ -260,7 +292,7 @@ use a single full-width center. Refresh the existing label on SSID changes.
  					continue;
  
  				const csvg = svg.cloneNode(true);
-@@ -477,6 +519,7 @@
+@@ -477,6 +528,7 @@
  
  				this.radios[ifname+band] = {
  					dev: wifiDevs[ifname].dev,

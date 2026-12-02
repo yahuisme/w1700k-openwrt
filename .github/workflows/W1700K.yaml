@@ -3,9 +3,9 @@ name: W1700K Firmware
 on:
   workflow_dispatch:
 
-  # Daily at 06:00 Hong Kong time.
+  # Daily at 07:30 Hong Kong time.
   schedule:
-    - cron: '0 6 * * *'
+    - cron: '30 7 * * *'
       timezone: Asia/Hong_Kong
 concurrency:
   group: w1700k-cache
@@ -396,7 +396,7 @@ jobs:
         GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
       run: |
         # Read-only freshness gate; API errors/malformed replies fail closed.
-        # This check and create are NOT atomic: main may advance between them.
+        # Ref checks and Release writes are separate operations, not atomic.
         current_main() {
           local head
           head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha') || return 1
@@ -413,14 +413,35 @@ jobs:
         verified=$(python3 scripts/verify_staged.py firmware "$proof" "$acceptance")
         mapfile -t images <<< "$verified"
         VERSION="$(cat firmware/version.txt)"
-        RELEASE_TITLE="$VERSION"
-        gh release create "$VERSION" "${images[@]}" --target "$GITHUB_SHA" --title "$RELEASE_TITLE" --notes-file firmware/release-notes.md
-        release_id=$(python3 scripts/verify_release.py "$VERSION" "$proof" "$acceptance")
+        missing_tag=$(python3 scripts/verify_release.py --check-tag "$VERSION")
+        if [ -n "$missing_tag" ]; then
+          current_main
+          # Create only: an intervening tag creation fails; never update a ref.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$VERSION" -f sha="$GITHUB_SHA" --silent
+        fi
+        python3 scripts/verify_release.py --require-tag "$VERSION"
+        current_main
+        draft_url=$(gh release create "$VERSION" "${images[@]}" --target "$GITHUB_SHA" \
+          --verify-tag --title "$VERSION" --notes-file firmware/release-notes.md --prerelease=false --draft)
+        printf 'Uploaded draft: %s\n' "$draft_url"
+        # Draft URLs may have an untagged-* slug, so resolve the returned URL
+        # together with the intended tag; all subsequent operations use its ID.
+        release_inventory="repos/$GITHUB_REPOSITORY/releases?per_page=100"
+        drafts=$(gh api --paginate --slurp "$release_inventory")
+        draft_id=$(python3 scripts/verify_release.py --find-draft "$draft_url" "$VERSION" <<< "$drafts")
+        python3 scripts/verify_release.py --draft-id "$draft_id" "$VERSION" "$proof" "$acceptance"
+        current_main
+        # Keep W's existing latest designation on publication (one GitHub
+        # repository-wide flag); the retention groups below are per distro.
+        gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$draft_id" \
+          -F draft=false -f make_latest=true -f target_commitish="$GITHUB_SHA" --silent
+        release_id=$(python3 scripts/verify_release.py --public-id "$draft_id" "$VERSION" "$proof" "$acceptance")
         # Recheck before pruning, before removing older standard releases.
         current_main
         # Only remove older releases after a complete inventory read.
         refresh_releases() {
-          releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100") &&
+          releases=$(gh api --paginate --slurp "$release_inventory") &&
             eligible=$(python3 scripts/release_retention.py "$SYSTEM" "$VERSION" "$release_id" <<< "$releases")
         }
         if refresh_releases; then

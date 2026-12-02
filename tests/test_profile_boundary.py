@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as directory:
  raw=json.dumps(dict(version=1,images=[dict(name=name,size=10,digest='sha256:'+'a'*64) for name in profile['images']])).encode()
  proof.write_bytes(raw)
  with patch.object(m.subprocess,'check_output',side_effect=RuntimeError('asset-readback-reached')):
-  try: m.verify('fixture-tag',proof,hashlib.sha256(raw).hexdigest())
+  try: m.verify('fixture-tag',proof,hashlib.sha256(raw).hexdigest(),1000)
   except RuntimeError as exc: assert str(exc)=='asset-readback-reached'
   else: raise AssertionError('asset readback not reached')
 '''

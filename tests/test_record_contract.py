@@ -239,15 +239,15 @@ class RecordContract(unittest.TestCase):
                     def wait(self): return 17 if fault == 'download-failure' else 0
                 with patch.dict(os.environ, GITHUB_REPOSITORY='fixture/repo', GITHUB_SHA='a' * 40), \
                      patch.object(helper.subprocess, 'check_output', side_effect=[json.dumps(release).encode(),
-                         json.dumps(dict(object=dict(type='commit', sha='a' * 40))).encode()]) as api, \
+                         json.dumps(dict(ref='refs/tags/tag/a', object=dict(type='commit', sha='a' * 40))).encode()]) as api, \
                      patch.object(helper.subprocess, 'Popen', side_effect=lambda *a, **k: Download()) as download, \
                      contextlib.redirect_stdout(io.StringIO()):
                     if fault in ('ok', 'download'):
-                        self.assertEqual(helper.verify('tag/a', *proof), 1000)
+                        self.assertEqual(helper.verify('tag/a', *proof, 1000), 1000)
                         self.assertIn('/tags/tag%2Fa', api.call_args[0][0][-1])
                         self.assertEqual(download.call_count, len(paths) if fault == 'download' else 0)
                     else:
-                        with self.assertRaises(ValueError): helper.verify('tag/a', *proof)
+                        with self.assertRaises(ValueError): helper.verify('tag/a', *proof, 1000)
 
     def test_title_full_workflow_sha_and_bounded_real_tag_identity(self):
         helper = module('verify_release')
@@ -274,8 +274,7 @@ class RecordContract(unittest.TestCase):
                 def api(command):
                     endpoint = command[-1]
                     reads.append(endpoint)
-                    if '/releases/tags/' in endpoint:
-                        self.assertTrue(endpoint.endswith('tag%2Fa'))
+                    if endpoint.endswith('/releases/1000'):
                         return json.dumps(release).encode()
                     if '/git/ref/tags/' in endpoint:
                         self.assertTrue(endpoint.endswith('tag%2Fa'))
@@ -288,7 +287,7 @@ class RecordContract(unittest.TestCase):
                         if case == 'non-tag': target['type'] = 'tree'
                         if case in ('annotated', 'cycle', 'ten-tags', 'eleven-tags'):
                             target = dict(type='tag', sha=f'{1:040x}')
-                        return json.dumps(dict(object=target)).encode()
+                        return json.dumps(dict(ref='refs/tags/tag/a', object=target)).encode()
                     self.assertIn('/git/tags/', endpoint)
                     depth = int(endpoint.rsplit('/', 1)[1], 16)
                     if case == 'cycle': target = dict(type='tag', sha=f'{1:040x}')
@@ -299,10 +298,10 @@ class RecordContract(unittest.TestCase):
                      patch.object(helper.subprocess, 'check_output', side_effect=api), \
                      contextlib.redirect_stdout(io.StringIO()):
                     if case in good:
-                        helper.verify('tag/a', *proof)
+                        helper.verify('tag/a', *proof, 1000)
                     else:
                         with self.assertRaises((ValueError, subprocess.CalledProcessError)):
-                            helper.verify('tag/a', *proof)
+                            helper.verify('tag/a', *proof, 1000)
                 if case.endswith('workflow-sha'):
                     self.assertEqual(reads, [])
                 self.assertLessEqual(sum('/git/tags/' in endpoint for endpoint in reads), 10)
@@ -329,5 +328,5 @@ class RecordContract(unittest.TestCase):
                 if fault == 'changed-proof': proof.write_bytes(proof.read_bytes() + b'\n')
                 if fault == 'missing-proof': proof.unlink()
                 with patch.object(helper.subprocess, 'check_output') as api:
-                    with self.assertRaises(ValueError): helper.verify('tag', proof, binding)
+                    with self.assertRaises(ValueError): helper.verify('tag', proof, binding, 1000)
                     api.assert_not_called()

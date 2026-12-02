@@ -11,7 +11,7 @@ from test_cache_workflow import MATRIX, ROOT, step
 import test_release_safety as safety
 from test_release_safety import IMAGE
 from test_release_retention import GH, GIT, CURRENT, OLD, PREVIOUS, release, tag_delete
-from record_fixture import staged_images, acceptance, prepare, READBACK
+from record_fixture import staged_images, acceptance, prepare, PUBLIC
 
 
 class BuildRecordTests(unittest.TestCase):
@@ -139,27 +139,11 @@ class BuildRecordTests(unittest.TestCase):
                          "${{ !cancelled() && github.ref == 'refs/heads/main' && steps.stage.outcome == 'success' }}")
 
     def test_readback_failure_cannot_prune(self):
-        mutations = {
-            'title': 'pass',
-            'tag-commit': 'pass',
-            'tag-ref-failure': 'pass',
-            'annotated': 'pass',
-            'missing': 'assets=[]',
-            'size': "assets[0]['size']+=1",
-            'extra': "assets.append(dict(assets[0],name='extra.itb'))",
-            'state': "assets[0]['state']='new'",
-            'digest': "assets[0]['digest']='sha256:'+'0'*64",
-            'digest-installer': "next(a for a in assets if 'installer' in a['name'])['digest']='sha256:'+'0'*64",
-            'digest-chainloader': "next(a for a in assets if 'chainload-uboot' in a['name'])['digest']='sha256:'+'0'*64",
-            'draft': 'pass',
-            'bad-json': "print('{'); sys.exit(0)",
-            'api-failure': 'sys.exit(17)',
-            'download': "assets[0]['digest']=None",
-            'download-wrong': "assets[0]['digest']=None",
-            'download-failure': "assets[0]['digest']=None",
-            'ok': 'pass',
-        }
-        for mode, mutation in mutations.items():
+        modes = ('tag-commit', 'tag-ref-failure', 'annotated', 'title', 'missing', 'extra',
+                 'name', 'size', 'state', 'digest', 'digest-installer', 'digest-chainloader',
+                 'already-public', 'bad-json', 'api-failure', 'download', 'download-wrong',
+                 'download-failure', 'ok')
+        for mode in modes:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 (base / 'scripts').symlink_to(ROOT / 'scripts')
@@ -168,25 +152,7 @@ class BuildRecordTests(unittest.TestCase):
                 (base / 'firmware/release-notes.md').write_text('fixture')
                 (base / 'firmware' / IMAGE).write_bytes(b'local fixture image')
                 staged_images(base)
-                readback = READBACK.replace('    print(json.dumps', '    '+mutation+'\n    print(json.dumps')
-                if mode == 'title':
-                    readback = readback.replace("name=Path('firmware/version.txt').read_text().strip()", "name='wrong-title'")
-                if mode == 'draft':
-                    readback = readback.replace('draft=False', 'draft=True')
-                stub = GH.replace(READBACK, readback)
-                stub = stub.replace("elif args[0] == 'api' and '/releases/tags/'", """elif len(args) == 2 and args[0] == 'api' and '/git/ref/tags/' in args[1]:
-    if os.environ['MODE']=='tag-ref-failure': sys.exit(17)
-    print(json.dumps(dict(object=dict(type='tag' if os.environ['MODE']=='annotated' else 'commit',
-        sha='c'*40 if os.environ['MODE']=='annotated' else 'b'*40 if os.environ['MODE']=='tag-commit' else os.environ['GITHUB_SHA']))))
-elif args[0] == 'api' and '/git/tags/' in args[1]:
-    print(json.dumps(dict(object=dict(type='commit',sha=os.environ['GITHUB_SHA']))))
-elif args[0] == 'api' and '/releases/tags/'""")
-                stub = stub.replace("elif args[0] == 'api' and '/releases/tags/'", """elif args[0] == 'api' and '/releases/assets/' in args[1]:
-    if os.environ['MODE']=='download-failure': sys.exit(17)
-    images=sorted(Path('firmware').glob('*.itb'))
-    sys.stdout.buffer.write(b'bad' if os.environ['MODE']=='download-wrong' else images[int(args[1].rsplit('/',1)[1])-1].read_bytes())
-elif args[0] == 'api' and '/releases/tags/'""")
-                (base / 'gh').write_text(stub)
+                (base / 'gh').write_text(GH)
                 (base / 'gh').chmod(0o755)
                 (base / 'git').write_text(GIT)
                 (base / 'git').chmod(0o755)
@@ -203,8 +169,9 @@ elif args[0] == 'api' and '/releases/tags/'""")
                 good = mode in ('ok', 'download', 'annotated')
                 self.assertEqual(result.returncode == 0, good, result.stderr)
                 calls = [json.loads(line) for line in (base / 'calls').read_text().splitlines()]
-                self.assertEqual(sum(c[:2] == ['release', 'create'] for c in calls), 1)
-                self.assertTrue(any(c[0] == 'api' and '/releases/tags/' in c[1] for c in calls))
+                self.assertEqual(sum(c[:2] == ['release', 'create'] for c in calls),
+                                 int(mode not in ('tag-commit', 'tag-ref-failure')))
+                self.assertEqual(calls.count(PUBLIC), int(good))
                 deletes = [c for c in calls if c[:2] == ['release', 'delete'] or c[0] == 'api' and 'DELETE' in c]
                 expected = [['api', '--method', 'DELETE', f'repos/fixture/repo/releases/{old_id}']
                             for old_id in (2, 1)] if good else []

@@ -1,4 +1,5 @@
 """Execute the complete publish shell with local gh, real jq and no network."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,7 @@ import tempfile
 import unittest
 
 from test_cache_workflow import step, ROOT, MATRIX
-from record_fixture import staged_images, acceptance, READBACK
+from record_fixture import staged_images, acceptance, DRAFT_API, DRAFT_URL, CURRENT_ID, API, PUBLIC
 
 BLOCK = step('Publish firmware and prune releases')['run']
 PREFIX = f"W1700K-{MATRIX['title']}-"
@@ -15,7 +16,6 @@ CURRENT = PREFIX + 'r8-26.01.03_08.00.00'
 OLD = PREFIX + 'r999999-26.01.01_08.00.00'
 PREVIOUS = PREFIX + 'r7-26.01.02_08.00.00'
 NEWER = PREFIX + 'r9-26.01.04_08.00.00'
-API = ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']
 MAIN = ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha']
 RELEASES = 'repos/fixture/repo/releases/'
 RAW_SHA = 'c' * 40  # Annotated tag object, not its peeled commit ('a' * 40).
@@ -45,8 +45,10 @@ from pathlib import Path
 args = sys.argv[1:]
 fault = os.environ['FAULT']
 release_path = 'repos/fixture/repo/releases/'
+''' + DRAFT_API + '''
 with Path('calls').open('a') as f:
     f.write(json.dumps(args) + '\\n')
+current_release_call(args, os.environ.get('MODE') or fault)
 if args == ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha']:
     if ((Path('old-read').exists() and fault == 'main-error-after-read')
             or (Path('post-list').exists() and fault == 'main-error-after-delete')):
@@ -54,7 +56,9 @@ if args == ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha
     stale = ((Path('listed').exists() and fault == 'advance-after-list')
              or (Path('old-read').exists() and fault == 'advance-after-read')
              or (Path('post-list').exists() and fault == 'advance-after-delete'))
-    print('b' * 40 if stale else os.environ['GITHUB_SHA'])
+    before_public = (fault == 'advance-before-public' and Path('draft-api.json').exists()
+                     and json.loads(Path('draft-api.json').read_text()).get('draft_reads') == 2)
+    print('b' * 40 if stale or before_public else os.environ['GITHUB_SHA'])
 elif args == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']:
     again = Path('listed').exists()
     Path('listed').touch()
@@ -85,15 +89,9 @@ elif args == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_p
     print(Path('pages.json').read_text())
     sys.exit(19 if fault == 'list' else 0)
 
-elif args[0] == 'api' and '/releases/tags/' in args[1]:
-''' + READBACK + '''
 elif len(args) == 4 and args[0] == 'api' and '/git/ref/tags/' in args[1] and args[2:] == ['--jq', '.object.sha']:
     print('null' if fault == 'invalid-old-ref' else 'c' * 40)
     sys.exit(19 if fault == 'old-ref-error' else 0)
-elif len(args) == 2 and args[0] == 'api' and '/git/ref/tags/' in args[1]:
-    print(json.dumps(dict(object=dict(type='commit',sha=os.environ['GITHUB_SHA']))))
-elif args[:2] == ['release', 'create']:
-    sys.exit(17 if fault == 'create' else 0)
 elif (len(args) == 2 and args[0] == 'api' and args[1].startswith(release_path)
       and args[1][len(release_path):].isdigit()):
     old_id = int(args[1][len(release_path):])
@@ -129,7 +127,7 @@ def release(tag: str, day: int, *, id=None) -> dict:
 
 
 class RetentionTests(unittest.TestCase):
-    def replay(self, pages, expected=(), fault='', success=True, checked=None, *, after=None, kept_tags=()):
+    def replay(self, pages, expected=(), fault='', success=True, checked=None, *, after=None, kept_tags=(), with_calls=False):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             (base / 'scripts').symlink_to(ROOT / 'scripts')
@@ -137,10 +135,7 @@ class RetentionTests(unittest.TestCase):
             (base / 'firmware/version.txt').write_text(CURRENT + '\n')
             (base / 'firmware/release-notes.md').write_text('fixture')
             staged_images(base)
-            stub = GH
-            if fault == 'invalid-current-id':
-                stub = stub.replace('dict(id=1000, tag_name=', "dict(id='1000', tag_name=")
-            (base / 'gh').write_text(stub)
+            (base / 'gh').write_text(GH)
             (base / 'gh').chmod(0o755)
             (base / 'git').write_text(GIT)
             (base / 'git').chmod(0o755)
@@ -161,7 +156,8 @@ class RetentionTests(unittest.TestCase):
                        or c[0] == 'api' and 'DELETE' in c]
             self.assertCountEqual(deletes, [['api', '--method', 'DELETE', RELEASES + str(i)] for i in expected], log)
             reads = [c for c in calls if len(c) == 2 and c[0] == 'api'
-                     and c[1].startswith(RELEASES) and c[1][len(RELEASES):].isdigit()]
+                     and c[1].startswith(RELEASES) and c[1][len(RELEASES):].isdigit()
+                     and c[1] != RELEASES + '1000']
             if checked is not None:
                 self.assertCountEqual(reads, [['api', RELEASES + str(i)] for i in checked], log)
             targets = []
@@ -191,8 +187,20 @@ class RetentionTests(unittest.TestCase):
                 self.assertEqual(sum(c[:2] == ['api', RELEASES + 'tags/' + OLD] for c in calls), 0)
                 self.assertEqual(tag_ref(OLD) in calls, fault == 'replaced-after-read')
             raw_ref_reads = sum(len(c) == 4 and c[:1] == ['api'] and '/git/ref/tags/' in c[1] for c in calls)
-            self.assertEqual(calls.count(API), (fault not in ('create', 'invalid-current-id')) + raw_ref_reads + post_lists)
-            create = next(c for c in calls if c[:2] == ['release', 'create'])
+            creates = [c for c in calls if c[:2] == ['release', 'create']]
+            if not creates:
+                self.assertNotIn(PUBLIC, calls)
+                return (result, calls) if with_calls else result
+            create, = creates
+            if PUBLIC in calls:
+                current_read = ['api', RELEASES + '1000']
+                publish_index = calls.index(PUBLIC)
+                self.assertEqual(calls[:publish_index].count(current_read), 2)
+                if fault != 'patch-error':
+                    self.assertEqual(calls[publish_index+1], current_read)
+                self.assertEqual(calls[publish_index-1], MAIN)
+            if success and PUBLIC in calls:
+                self.assertEqual(calls.count(API), 2 + raw_ref_reads + post_lists)
             self.assertEqual(create[2], CURRENT)
             expected_images = json.loads((ROOT / 'user/default/build.json').read_text())['images']
             self.assertEqual({Path(arg).name for arg in create if arg.endswith('.itb')}, set(expected_images))
@@ -200,7 +208,7 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(create[create.index('--title') + 1], CURRENT)
             if API in calls:
                 self.assertLess(calls.index(create), calls.index(API))
-            return result
+            return (result, calls) if with_calls else result
 
     def test_zero_releases(self):
         self.assertIn('retaining all releases', self.replay([[]]).stdout)
@@ -210,6 +218,111 @@ class RetentionTests(unittest.TestCase):
 
     def test_current_plus_one_old_deletes_exact_release_and_tag(self):
         self.replay([[release(OLD, 1), release(CURRENT, 3)]], [1], checked=[1])
+
+    def test_draft_and_public_readback_use_only_the_uploaded_attachment_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / 'firmware').mkdir()
+            (base / 'firmware/version.txt').write_text(CURRENT)
+            (base / 'firmware/release-notes.md').write_text('fixture')
+            staged_images(base)
+            (base / 'firmware/unselected.itb').write_bytes(b'not attached')
+            paths = sorted((base / 'firmware').glob(f'{MATRIX["system"]}-*.itb'))
+            self.assertEqual(len(paths), 3)
+            (base / 'upload inputs').mkdir()
+            uploaded = {p.name: b'\x00\xffuploaded-' + p.name.encode() for p in paths}
+            for name, data in uploaded.items():
+                (base / 'upload inputs' / name).write_bytes(data)
+            stub = base / 'gh'
+            stub.write_text(GH)
+            stub.chmod(0o755)
+            env = dict(os.environ, FAULT='', MODE='', GITHUB_SHA='a' * 40)
+
+            def gh(*args):
+                return subprocess.check_output([str(stub), *args], cwd=base, env=env)
+
+            files = [f'upload inputs/{p.name}' for p in reversed(paths)]
+            self.assertEqual(gh('release', 'create', CURRENT, *files, '--target', env['GITHUB_SHA'],
+                                '--verify-tag', '--title', CURRENT, '--notes-file',
+                                'firmware/release-notes.md', '--prerelease=false', '--draft').decode().strip(),
+                             DRAFT_URL)
+            for name in uploaded:
+                (base / 'upload inputs' / name).unlink()
+                (base / 'firmware' / name).write_bytes(b'changed staging')
+
+            for draft in (True, False):
+                with self.subTest(draft=draft):
+                    if not draft:
+                        gh(*PUBLIC)
+                    row = json.loads(gh('api', RELEASES + str(CURRENT_ID)))
+                    self.assertEqual(row['id'], CURRENT_ID)
+                    self.assertIs(row['draft'], draft)
+                    self.assertCountEqual([asset['name'] for asset in row['assets']], uploaded)
+                    for asset in row['assets']:
+                        data = uploaded[asset['name']]
+                        self.assertEqual(asset['size'], len(data))
+                        self.assertEqual(asset['digest'], 'sha256:' + hashlib.sha256(data).hexdigest())
+                        self.assertEqual(gh('api', RELEASES + f'assets/{asset["id"]}',
+                                            '-H', 'Accept: application/octet-stream'), data)
+
+    def test_tag_is_checked_before_draft_and_created_only_when_absent(self):
+        pages = [[release(OLD, 1), release(CURRENT, 3)]]
+        create_tag = ['api', '--method', 'POST', 'repos/fixture/repo/git/refs',
+                      '-f', 'ref=refs/tags/' + CURRENT, '-f', 'sha=' + 'a' * 40, '--silent']
+        read_tag = ['api', 'repos/fixture/repo/git/ref/tags/' + CURRENT]
+        for fault, diagnostic in (
+            ('', ''), ('annotated', ''), ('missing-tag', ''),
+            ('tag-create-race', 'fixture: tag already exists'), ('missing-tag-recheck', 'returned non-zero'),
+            ('tag-commit', 'tag commit does not match'), ('wrong-ref-name', 'unexpected exact release tag'),
+            ('ref-forbidden', 'Cannot determine exact release tag ref'),
+            ('bad-ref-json', 'Malformed exact release tag ref'),
+        ):
+            with self.subTest(fault=fault):
+                result, calls = self.replay(pages, [1] if not diagnostic else [], fault=fault,
+                                            success=not diagnostic, with_calls=True)
+                self.assertEqual(calls.count(create_tag), int(fault in (
+                    'missing-tag', 'tag-create-race', 'missing-tag-recheck')))
+                self.assertEqual(calls[1], read_tag + ['--include'])
+                if diagnostic:
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertFalse(any(c[:2] == ['release', 'create'] for c in calls))
+                else:
+                    create = next(c for c in calls if c[:2] == ['release', 'create'])
+                    self.assertLess(calls.index(read_tag), calls.index(create))
+                    self.assertIn(PUBLIC, calls)
+
+    def test_draft_identity_assets_and_freshness_block_publication(self):
+        pages = [[release(OLD, 1), release(CURRENT, 3)]]
+        for fault, diagnostic in (
+            ('wrong-draft-url', 'Could not identify exactly one uploaded draft'),
+            ('duplicate-draft', 'Could not identify exactly one uploaded draft'),
+            ('invalid-discovery-id', 'Invalid or duplicate Release ID'),
+            ('draft-list-error', 'fixture: draft inventory read failed'),
+            ('wrong-draft-id', 'Unexpected release identity/state'),
+            ('invalid-draft-id', 'Unexpected release identity/state'),
+            ('wrong-draft-tag', 'Unexpected release identity/state'),
+            ('draft-prerelease', 'Unexpected release identity/state'),
+            ('draft-replaced-assets', 'Draft assets changed during verification'),
+            ('tag-moved-before-public', 'tag commit does not match'),
+            ('advance-before-public', 'Obsolete build'),
+        ):
+            with self.subTest(fault=fault):
+                stale = fault == 'advance-before-public'
+                result, calls = self.replay(pages, fault=fault, success=stale, with_calls=True)
+                self.assertTrue(any(c[:2] == ['release', 'create'] for c in calls))
+                self.assertIn(diagnostic, result.stdout if stale else result.stderr)
+                self.assertNotIn(PUBLIC, calls)
+
+    def test_public_readback_must_still_match_same_id_state_and_assets(self):
+        pages = [[release(OLD, 1), release(CURRENT, 3)]]
+        for fault in ('patch-error', 'wrong-public-id', 'public-still-draft', 'public-digest'):
+            with self.subTest(fault=fault):
+                result, calls = self.replay(pages, fault=fault, success=False, with_calls=True)
+                self.assertIn(PUBLIC, calls)
+                self.assertEqual(calls.count(API), 1, 'no retention inventory before public readback')
+                if fault != 'patch-error':
+                    self.assertIn('Release asset digest mismatch' if fault == 'public-digest'
+                                  else 'Unexpected release identity/state', result.stderr)
 
     def test_missing_or_unusable_old_tag_ref_does_not_block_release_delete(self):
         for fault in ('old-ref-error', 'invalid-old-ref'):

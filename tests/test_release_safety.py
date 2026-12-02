@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from test_cache_workflow import ROOT, render, step, MATRIX
 import test_cache_key as cache_tests
-from record_fixture import READBACK, installer_fixture
+from record_fixture import DRAFT_API, PUBLIC, installer_fixture
 from test_release_retention import GIT, tag_delete
 
 load, SCRIPT = cache_tests.load, cache_tests.SCRIPT
@@ -305,19 +305,17 @@ import os,json,sys
 from pathlib import Path
 args=sys.argv[1:]; root=Path(os.environ['STUB_ROOT']); mode=os.environ['CASE']
 with (root/'calls').open('a') as f: f.write(json.dumps(args)+'\\n')
+''' + DRAFT_API + '''
+current_release_call(args, mode)
 if args == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']:
     rows, = json.loads((root/'releases.json').read_text())
     deleted = root/'deleted'
     removed = set(map(int, deleted.read_text().splitlines())) if deleted.exists() else set()
     print(json.dumps([[row for row in rows if row['id'] not in removed]]))
-elif args[0]=='api' and '/releases/tags/' in args[1]:
-''' + READBACK + '''
 elif len(args) == 4 and args[0]=='api' and '/git/ref/tags/' in args[1] and args[2:] == ['--jq', '.object.sha']:
     print('c'*40)
-elif args[0]=='api' and '/git/ref/tags/' in args[1]:
-    print(json.dumps(dict(object=dict(type='commit',sha=os.environ['GITHUB_SHA']))))
 elif args == ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha']:
-    second=(root/'checked').exists(); (root/'checked').touch()
+    second=PUBLIC in [json.loads(line) for line in (root/'calls').read_text().splitlines()]
     if mode=='error' or (second and mode=='recheck-error'): sys.exit(1)
     if mode=='empty': sys.exit(0)
     if mode=='malformed': print('null'); sys.exit(0)
@@ -326,8 +324,6 @@ elif len(args) == 2 and args[0]=='api' and args[1].startswith('repos/fixture/rep
     release_id = int(args[1].rsplit('/', 1)[1])
     rows, = json.loads((root/'releases.json').read_text())
     print(json.dumps(next(row for row in rows if row['id'] == release_id)))
-elif args[:2]==['release','create']:
-    if mode=='create-error': sys.exit(1)
 elif len(args) == 4 and args[:3] == ['api', '--method', 'DELETE'] and args[3].startswith('repos/fixture/repo/releases/'):
     with (root/'deleted').open('a') as f:
         f.write(args[3].rsplit('/', 1)[1] + '\\n')

@@ -42,7 +42,7 @@ class InstallerTest(unittest.TestCase):
             for token in libs.split():
                 if token.startswith("/") and Path(token).is_file():
                     self.put(token, Path(token).read_bytes(), 0o755)
-        for cmd in "sh ash head cat basename mkdir hexdump dd strings grep cut tr sed wc cp printf cmp rm awk sha256sum".split():
+        for cmd in "sh ash head cat basename mkdir mktemp hexdump dd strings grep cut tr sed wc cp printf cmp rm awk sha256sum".split():
             (self.root / "bin" / cmd).symlink_to("busybox")
         # Ubuntu ash has a sleep builtin which bypasses PATH stubs. Override
         # it only in the private scripts, never in the shipped installer.
@@ -244,6 +244,27 @@ read -r answer
         self.assertIn("stage=verify payload", p.stdout)
         self.assertEqual(self.calls, "", p.stdout)
         self.assertFalse((self.root / "installer/factory.bin").exists())
+
+    def test_cmp_capability_is_proved_before_any_ubi_mutation(self):
+        for body in ('[ "$1" != -n ] || exit 2\nexec /bin/busybox cmp "$@"\n',
+                     'shift 2\nexec /bin/busybox cmp "$@"\n', 'exit 0\n'):
+            with self.subTest(body=body):
+                self.stub('cmp', body)
+                self.put('calls', '')
+                result = self.run_installer()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('stage=verify readback tool', result.stdout)
+                self.assertIn('cmp -n capability check failed', result.stdout)
+                self.assertEqual(self.calls, '', result.stdout)
+                self.assertEqual(list((self.root / 'tmp').iterdir()), [])
+                self.assertFalse((self.root / 'installer/factory.bin').exists())
+        (self.root / 'bin/cmp').unlink()
+        (self.root / 'bin/cmp').symlink_to('busybox')
+        result = self.run_installer('no\n')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('User aborted', result.stdout)
+        self.assertEqual(self.calls, '')
+        self.assertEqual(list((self.root / 'tmp').iterdir()), [])
 
     def test_invalid_factory_mac_stops_before_ubi_mutation(self):
         raw = (self.root / "dev/mtd0").read_bytes()

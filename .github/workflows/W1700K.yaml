@@ -425,11 +425,8 @@ jobs:
         draft_url=$(gh release create "$VERSION" "${images[@]}" --target "$GITHUB_SHA" \
           --verify-tag --title "$VERSION" --notes-file firmware/release-notes.md --prerelease=false --draft)
         printf 'Uploaded draft: %s\n' "$draft_url"
-        # Draft URLs may have an untagged-* slug, so resolve the returned URL
-        # together with the intended tag; all subsequent operations use its ID.
-        release_inventory="repos/$GITHUB_REPOSITORY/releases?per_page=100"
-        drafts=$(gh api --paginate --slurp "$release_inventory")
-        draft_id=$(python3 scripts/verify_release.py --find-draft "$draft_url" "$VERSION" <<< "$drafts")
+        # The Release list can omit drafts. Resolve the returned URL directly.
+        draft_id=$(python3 scripts/verify_release.py --find-draft "$draft_url" "$VERSION")
         python3 scripts/verify_release.py --draft-id "$draft_id" "$VERSION" "$proof" "$acceptance"
         current_main
         # Keep W's existing latest designation on publication (one GitHub
@@ -440,6 +437,7 @@ jobs:
         # Recheck before pruning, before removing older standard releases.
         current_main
         # Only remove older releases after a complete inventory read.
+        release_inventory="repos/$GITHUB_REPOSITORY/releases?per_page=100"
         refresh_releases() {
           releases=$(gh api --paginate --slurp "$release_inventory") &&
             eligible=$(python3 scripts/release_retention.py "$SYSTEM" "$VERSION" "$release_id" <<< "$releases")

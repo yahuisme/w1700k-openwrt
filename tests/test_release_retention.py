@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from test_cache_workflow import step, ROOT, MATRIX
-from record_fixture import staged_images, acceptance, DRAFT_API, DRAFT_URL, CURRENT_ID, API, PUBLIC
+from record_fixture import staged_images, acceptance, DRAFT_API, DRAFT_URL, DISCOVER_DRAFT, CURRENT_ID, API, PUBLIC
 
 BLOCK = step('Publish firmware and prune releases')['run']
 PREFIX = f"W1700K-{MATRIX['title']}-"
@@ -200,14 +200,14 @@ class RetentionTests(unittest.TestCase):
                     self.assertEqual(calls[publish_index+1], current_read)
                 self.assertEqual(calls[publish_index-1], MAIN)
             if success and PUBLIC in calls:
-                self.assertEqual(calls.count(API), 2 + raw_ref_reads + post_lists)
+                self.assertEqual(calls.count(API), 1 + raw_ref_reads + post_lists)
             self.assertEqual(create[2], CURRENT)
             expected_images = json.loads((ROOT / 'user/default/build.json').read_text())['images']
             self.assertEqual({Path(arg).name for arg in create if arg.endswith('.itb')}, set(expected_images))
             self.assertEqual(create[create.index('--target') + 1], 'a' * 40)
             self.assertEqual(create[create.index('--title') + 1], CURRENT)
             if API in calls:
-                self.assertLess(calls.index(create), calls.index(API))
+                self.assertLess(calls.index(PUBLIC), calls.index(API))
             return (result, calls) if with_calls else result
 
     def test_zero_releases(self):
@@ -215,6 +215,14 @@ class RetentionTests(unittest.TestCase):
 
     def test_one_release(self):
         self.replay([[release(CURRENT, 3)]])
+
+    def test_publish_draft_omitted_from_rest_list(self):
+        for fault, lookup in (('', DISCOVER_DRAFT), ('tag-url', ['api', RELEASES + 'tags/' + CURRENT])):
+            with self.subTest(fault=fault):
+                _, calls = self.replay([[release(CURRENT, 3)]], fault=fault, with_calls=True)
+                self.assertEqual(calls.count(lookup), 1)
+                self.assertLess(calls.index(lookup), calls.index(PUBLIC))
+                self.assertNotIn(API, calls[:calls.index(PUBLIC)])
 
     def test_current_plus_one_old_deletes_exact_release_and_tag(self):
         self.replay([[release(OLD, 1), release(CURRENT, 3)]], [1], checked=[1])
@@ -294,10 +302,13 @@ class RetentionTests(unittest.TestCase):
     def test_draft_identity_assets_and_freshness_block_publication(self):
         pages = [[release(OLD, 1), release(CURRENT, 3)]]
         for fault, diagnostic in (
-            ('wrong-draft-url', 'Could not identify exactly one uploaded draft'),
-            ('duplicate-draft', 'Could not identify exactly one uploaded draft'),
-            ('invalid-discovery-id', 'Invalid or duplicate Release ID'),
-            ('draft-list-error', 'fixture: draft inventory read failed'),
+            ('foreign-draft-url', 'Unexpected uploaded draft URL'),
+            ('malformed-draft-url', 'Unexpected uploaded draft URL'),
+            ('wrong-draft-url', 'Uploaded draft identity does not match'),
+            ('wrong-discovery-tag', 'Uploaded draft identity does not match'),
+            ('invalid-discovery-id', 'Uploaded draft identity does not match'),
+            ('public-discovery', 'Uploaded draft identity does not match'),
+            ('draft-lookup-error', 'fixture: exact draft lookup failed'),
             ('wrong-draft-id', 'Unexpected release identity/state'),
             ('invalid-draft-id', 'Unexpected release identity/state'),
             ('wrong-draft-tag', 'Unexpected release identity/state'),
@@ -312,6 +323,10 @@ class RetentionTests(unittest.TestCase):
                 self.assertTrue(any(c[:2] == ['release', 'create'] for c in calls))
                 self.assertIn(diagnostic, result.stdout if stale else result.stderr)
                 self.assertNotIn(PUBLIC, calls)
+                self.assertNotIn(API, calls)
+                discovery = [c for c in calls if len(c) > 1 and '/releases/tags/' in c[1]]
+                self.assertEqual(discovery, [] if fault in ('foreign-draft-url', 'malformed-draft-url')
+                                 else [DISCOVER_DRAFT])
 
     def test_public_readback_must_still_match_same_id_state_and_assets(self):
         pages = [[release(OLD, 1), release(CURRENT, 3)]]
@@ -319,7 +334,7 @@ class RetentionTests(unittest.TestCase):
             with self.subTest(fault=fault):
                 result, calls = self.replay(pages, fault=fault, success=False, with_calls=True)
                 self.assertIn(PUBLIC, calls)
-                self.assertEqual(calls.count(API), 1, 'no retention inventory before public readback')
+                self.assertNotIn(API, calls, 'no retention inventory before public readback')
                 if fault != 'patch-error':
                     self.assertIn('Release asset digest mismatch' if fault == 'public-digest'
                                   else 'Unexpected release identity/state', result.stderr)

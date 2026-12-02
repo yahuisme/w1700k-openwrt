@@ -77,23 +77,19 @@ def positive_id(value):
     return type(value) is int and value > 0
 
 
-def find_draft(pages, url, tag):
-    if (not isinstance(pages, list) or not pages or not url
-            or any(not isinstance(page, list) or not 1 <= len(page) <= 100
-                   or (i < len(pages) - 1 and len(page) != 100) for i, page in enumerate(pages))):
-        raise ValueError('Missing draft URL or incomplete Release inventory')
-    matches = []
-    ids = set()
-    for page in pages:
-        for row in page:
-            if not isinstance(row, dict) or not positive_id(row.get('id')) or row['id'] in ids:
-                raise ValueError('Invalid or duplicate Release ID in inventory')
-            ids.add(row['id'])
-            if row.get('tag_name') == tag:
-                matches.append(row)
-    if len(matches) != 1 or matches[0].get('html_url') != url or matches[0].get('draft') is not True:
-        raise ValueError('Could not identify exactly one uploaded draft for ' + tag)
-    return matches[0]['id']
+def find_draft(repository, url, tag):
+    prefix = f'https://github.com/{repository}/releases/tag/'
+    slug = url.removeprefix(prefix)
+    if not url.startswith(prefix) or not re.fullmatch(r'[A-Za-z0-9._-]+', slug) or (
+            slug != tag and not re.fullmatch(r'untagged-[0-9a-f]+', slug)):
+        raise ValueError('Unexpected uploaded draft URL for ' + tag)
+    release = json.loads(subprocess.check_output([
+        'gh', 'api', f'repos/{repository}/releases/tags/{slug}']))
+    if (not isinstance(release, dict) or not positive_id(release.get('id'))
+            or release.get('tag_name') != tag or release.get('draft') is not True
+            or release.get('html_url') != url):
+        raise ValueError('Uploaded draft identity does not match ' + tag)
+    return release['id']
 
 
 def read_release(repository, release_id, tag, draft):
@@ -164,7 +160,7 @@ def main():
             print(tag)
         return
     if len(sys.argv) == 4 and sys.argv[1] == '--find-draft':
-        print(find_draft(json.load(sys.stdin), *sys.argv[2:]))
+        print(find_draft(os.environ['GITHUB_REPOSITORY'], *sys.argv[2:]))
         return
     parser = argparse.ArgumentParser(description=__doc__)
     ids = parser.add_mutually_exclusive_group(required=True)

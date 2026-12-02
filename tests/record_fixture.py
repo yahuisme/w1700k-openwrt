@@ -90,7 +90,9 @@ def prepare(base):
         metadata.write_text(json.dumps(record))
 
 
-DRAFT_URL = 'https://github.com/fixture/repo/releases/untagged-fixture'
+DRAFT_SLUG = 'untagged-17f572b6a54d80e6ef59'
+DRAFT_URL = 'https://github.com/fixture/repo/releases/tag/' + DRAFT_SLUG
+DISCOVER_DRAFT = ['api', 'repos/fixture/repo/releases/tags/' + DRAFT_SLUG]
 CURRENT_ID = 1000
 API = ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']
 PUBLIC = ['api', '--method', 'PATCH', 'repos/fixture/repo/releases/1000',
@@ -99,6 +101,7 @@ PUBLIC = ['api', '--method', 'PATCH', 'repos/fixture/repo/releases/1000',
 # Interpolate this in local gh executables after importing Path/json/os/sys.
 DRAFT_API = f'''
 DRAFT_URL = {DRAFT_URL!r}
+DISCOVER_DRAFT = {DISCOVER_DRAFT!r}
 CURRENT_ID = {CURRENT_ID!r}
 API = {API!r}
 PUBLIC = {PUBLIC!r}
@@ -117,6 +120,8 @@ def current_release_call(args, fault):
     uploaded = state.get('uploads', {}).get(draft_key)
     commit = os.environ['GITHUB_SHA']
     endpoint = repo + '/git/ref/tags/' + tag
+    lookup = ['api', repo + '/releases/tags/' + tag] if fault == 'tag-url' else DISCOVER_DRAFT
+    draft_url = DRAFT_URL.rsplit('/', 1)[0] + '/' + tag if fault == 'tag-url' else DRAFT_URL
 
     def save():
         state_path.write_text(json.dumps(state))
@@ -169,20 +174,22 @@ def current_release_call(args, fault):
             raw = image.read_bytes()
             image.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
         state.setdefault('uploads', {})[draft_key] = names
-        save(); print(DRAFT_URL); sys.exit(0)
+        urls = {'foreign-draft-url': draft_url.replace('/fixture/repo/', '/other/repo/'),
+                'malformed-draft-url': draft_url + '?query=1'}
+        save(); print(urls.get(fault, draft_url)); sys.exit(0)
     if args == API and uploaded and not state.get('public'):
-        row = dict(id=CURRENT_ID, tag_name=tag, draft=True, html_url=DRAFT_URL)
-        if fault == 'duplicate-draft':
-            other = dict(row, id=2000, html_url=DRAFT_URL + '-different')
-            print(json.dumps([[row, other]])); sys.exit(0)
-        if fault == 'draft-list-error':
-            print('fixture: draft inventory read failed', file=sys.stderr)
-            print(json.dumps([[row]])); sys.exit(17)
-        if fault == 'wrong-draft-url':
-            row['html_url'] += '-different'
-        if fault == 'invalid-discovery-id':
-            row['id'] = '1000'
-        print(json.dumps([[row]])); sys.exit(0)
+        # The REST list can omit an uploaded draft although exact lookup works.
+        print(json.dumps([[dict(id=2000, tag_name='previous-public', draft=False)]])); sys.exit(0)
+    if args == lookup and uploaded and not state.get('public'):
+        row = dict(id=CURRENT_ID, tag_name=tag, draft=True, html_url=draft_url)
+        changes = {'wrong-draft-url': {'html_url': draft_url + '-different'},
+                   'wrong-discovery-tag': {'tag_name': 'another-tag'},
+                   'invalid-discovery-id': {'id': '1000'}, 'public-discovery': {'draft': False}}
+        row.update(changes.get(fault, {}))
+        if fault == 'draft-lookup-error':
+            print('fixture: exact draft lookup failed', file=sys.stderr)
+            sys.exit(17)
+        print(json.dumps(row)); sys.exit(0)
     if args == PUBLIC and uploaded and not state.get('public'):
         if fault == 'patch-error':
             sys.exit(17)

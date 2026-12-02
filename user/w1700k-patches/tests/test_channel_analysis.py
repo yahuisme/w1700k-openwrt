@@ -364,6 +364,22 @@ class RealChannelAnalysisTests(unittest.TestCase):
             if index == 2:
                 self.assertEqual(snapshot['rows'][1][0], '-67\u00a0dBm')
 
+    def test_valid_local_info_takes_precedence_over_same_bssid_scan(self):
+        local = dict(bssid='02:00:00:00:06:00', channel=1, frequency=5955,
+                     center_chan1=1, htmode='HE20', mode='Master')
+        scanned = dict(bssid=local['bssid'], ssid='Scanned same BSSID', band=6,
+                       channel=1, frequency=5955, signal=-67, mode='Master')
+        result = self.replay(frames=[{'info': local, 'scan': [scanned]},
+                                   {'info': {}, 'scan': [scanned]}])
+        before, after = result['snapshots']
+        self.assertEqual([row[1] for row in before['rows']], ['⬤ Local Interface'])
+        self.assertEqual(before['groups'], ['Local Interface'])
+        self.assertEqual(before['cache'][local['bssid']]['data']['signal'], -10)
+        self.assertFalse(before['cache'][local['bssid']]['data'].get('stale', False))
+        self.assertEqual([row[1] for row in after['rows']], ['⬤ Scanned same BSSID'])
+        self.assertEqual(after['groups'], ['Scanned same BSSID'])
+        self.assertEqual(after['cache'][local['bssid']]['data']['signal'], -67)
+
     def test_rejected_info_does_not_overwrite_same_bssid_scan_cache(self):
         bssid = '02:00:00:00:06:01'
         neighbor = dict(bssid=bssid, ssid='Real neighbor', band=6, channel=1,

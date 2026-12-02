@@ -153,7 +153,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn('hashFiles(', admit.get('if', ''))
         self.assertNotIn('hashFiles(', save.get('if', ''))
         for changed in ('true', 'false', ''):
-            for admitted in ('true', 'false', ''):
+            # A skipped budget step cannot have admitted an archive.
+            for admitted in (('true', 'false', '') if changed == 'true' else ('',)):
                 values = {'steps.dl_changed.outputs.save': changed,
                           'steps.dl_budget.outputs.save': admitted}
                 for s, expected in (
@@ -199,12 +200,12 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
             run('Prepare build environment')
             run('Check download cache changes')
-            self.assertEqual(output.read_text().splitlines()[-1], 'save=false')
+            self.assertEqual(output.read_text(), 'save=false\n')
             module = dl / 'go-mod-cache/module.zip'
             module.parent.mkdir()
             module.write_bytes(b'added during compile')
             run('Check download cache changes')
-            self.assertEqual(output.read_text().splitlines()[-1], 'save=true')
+            self.assertEqual(output.read_text(), 'save=false\nsave=true\n')
 
     def test_cache_restore_contract(self):
         tc = step('tc')

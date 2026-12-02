@@ -15,6 +15,7 @@ from both the DOM and graph cache when that BSSID narrows to 20 MHz.
 Draw each separated 80 MHz segment independently; contiguous 160/320 MHz
 use a single full-width center. Refresh the existing label on SSID changes.
 Keep unknown local channel widths in the table without drawing geometry.
+Present a valid local BSSID once, even if it also appears in the scan.
 ---
 --- a/htdocs/luci-static/resources/view/status/channel_analysis.js
 +++ b/htdocs/luci-static/resources/view/status/channel_analysis.js
@@ -215,6 +216,17 @@ Keep unknown local channel widths in the table without drawing geometry.
  						'%h'.format(local_wifi.mode),
  						'%h'.format(local_wifi.bssid)
  					]);
+@@ -283,8 +312,8 @@
+ 				const center_channels = [res.channel];
+ 				let chan_width = 2;
+ 
+-				/* Skip WiFi not supported by the current band */
+-				if (band != res.band)
++				/* The valid local BSSID already has its own row and graph. */
++				if (band != res.band || res.bssid === radio.localBssid)
+ 					continue;
+ 				if (chan_analysis.offset_tbl[res.channel] == null)
+ 					continue;
 @@ -326,8 +355,8 @@
  							if (diff == 8) {
  								chan_width = 16;

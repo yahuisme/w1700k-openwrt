@@ -16,7 +16,7 @@
 | `tree/package/kernel/mt76/patches/916-*`、`917-*` | EHT radiotap header 定位与首 A-MSDU 子帧 RFC1042 检查 | 原样配套回移正式 mt76 [1a519350](https://github.com/openwrt/mt76/commit/1a519350810083fce4ae1ab00ff58f02b716f6e0) / [6145ff0](https://github.com/openwrt/mt76/commit/6145ff0b02f315f8e80af01345cb3bd6caa62b84)，作者 Felix Fietkau |
 | `tree/package/kernel/mt76/patches/918-*`、`919-*` | STA 移除及 PHY 注销时清理分段 A-MSDU 暂存 | 原样配套回移正式 mt76 [6a2f145](https://github.com/openwrt/mt76/commit/6a2f14547f724e6c4f882cfb44e81f04e6e82357) / [9a52272](https://github.com/openwrt/mt76/commit/9a5227284c5ab94788eb41c2f1474e4111cc9708)，作者 Eason Lai |
 | `tree/target/linux/airoha/patches-6.18/925-*` | 写完命令字段后再通知 NPU | 仅回移 [OpenWrt #26812 第一提交](https://github.com/openwrt/openwrt/pull/26812/commits/49661833555b360e024950cf0a1466f0cd027cd5)，不增加重试或修改超时 |
-| `patches/004-*` | 原生 `609-02` reset 的两处分支初始化 | 适配 [OpenWrt #26755](https://github.com/openwrt/openwrt/pull/26755) head `10715e0cecff464a3a5b6fd26bac971bf792ebc5`；仅将两处 `val |=` 改为 `val =`，不改 reset 策略 |
+| `patches/004-*` | 旧版原生 `609-02` reset 的两处分支初始化 | 适配 [OpenWrt #26755](https://github.com/openwrt/openwrt/pull/26755)，仅修改两处赋值。使用 [OpenWrt 新版原生时钟补丁组](https://github.com/openwrt/openwrt/commit/583e7f00049e05ea42c087a5a2d23baf775042e8) 时不重复应用 |
 | `patches/005-*` | EIP93 原生软件包依赖 CBC provider | 适配 [OpenWrt #26863](https://github.com/openwrt/openwrt/pull/26863) head `a6f51b8ce24e12275bf578a98df4685c0fb2862e`；仅加 `+kmod-crypto-cbc`，不在 OpenWrt 自动选择 EIP93 |
 | `patches/610-*` | CN/US 功率与频段定制，也调整部分频段的 DFS、室内使用和 `NO-IR` 标记 | 包含 [A] 的 US 高频段及 6 GHz 设置；两版补丁处理后的 `db.txt` 一致，不代表当地法规许可或实测输出 |
 | `tree/package/network/utils/iwinfo/patches/998-*` | 按目标 radio 选择接口与创建临时扫描接口 | 本项目扩展官方 multi-radio 实现，使用 UCI radio 索引及原生接口 radio mask |
@@ -39,8 +39,8 @@
 
 ## 应用方式
 
-- `002`、`003`、`004`、`005`、`921` → `920`：在固件源码根目录应用。`004` 修正原生内核补丁，`005` 修正原生 package 依赖，不另造驱动层副本。平台 `925` 接在原生 coherent mailbox `924` 后；来源漂移或编号冲突须先检查吸收。
-- mt76 保留 `0936617dc529ff9da0385221d3fa6de732231177`，不整体更新 master。默认 caller 校验 source version/hash、各自官方前置补丁字节、`609-02` 和 EIP93 package 段；漂移、上游吸收或新增 ID 冲突均停止，不能静默覆盖。源更新后先重审再撤 guard/回移。
+- `002`、`003`、`004`（仅旧版）、`005`、`921` → `920`：在固件源码根目录应用。`004` 修正原生内核补丁，`005` 独立校验并修正 EIP93 软件包依赖。新版时钟补丁组和旧版 `609-02` 只能二选一，未知来源停止构建。平台 `925` 接在原生 coherent mailbox `924` 后。
+- mt76 保留 `0936617dc529ff9da0385221d3fa6de732231177`，不整体更新 master。默认 caller 校验源码版本、哈希和各自官方前置补丁；来源漂移或新增 ID 冲突时停止，先检查上游是否已包含修复。
 - ImmortalWrt profile 显式预装 `kmod-crypto-cbc`，正式 final.config、设备 manifest 和 staging 门同时要求 EIP93/CBC；OpenWrt profile 不增这两个包。
 - `610`：复制到 wireless-regdb 补丁目录，在官方 `500` 后应用；ImmortalWrt 仅移除被覆盖的 `600-custom-change-txpower-and-dfs.patch`。
 - `998`：复制到 LuCI 的 luci-mod-status 补丁目录，由 LuCI 构建流程应用。

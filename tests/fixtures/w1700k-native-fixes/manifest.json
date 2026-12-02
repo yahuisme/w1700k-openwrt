@@ -264,7 +264,83 @@
     "mt76/mt7615/usb.c": {
       "sha256": "b04f75a012123f7f3b0d0bba67a944199b83769d12bc6f693af884c9cf1e0d0b",
       "origin": "openwrt/mt76@0936617dc529ff9da0385221d3fa6de732231177"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/253-01-v6.19-dt-bindings-clock-airoha-Add-reset-support-to-EN7523.patch": {
+      "sha256": "f37b0e775a5c4d69be92cb8d9debcdc57d34a0ba573ded6904c48ad98bc5da07",
+      "origin": "target/linux/airoha/patches-6.18/253-01-v6.19-dt-bindings-clock-airoha-Add-reset-support-to-EN7523.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/253-02-v6.19-clk-en7523-Add-reset-controller-support-for-EN7523-S.patch": {
+      "sha256": "2c495fc030a8f924e2c8c351635cb93f5c0166760508bbc079ee9b1fc4606beb",
+      "origin": "target/linux/airoha/patches-6.18/253-02-v6.19-clk-en7523-Add-reset-controller-support-for-EN7523-S.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/254-01-v7.5-dt-bindings-clock-reset-Add-econet-EN751221.patch": {
+      "sha256": "f4d83a0ada3745ab4c86ccb4e62759ee2a66ca356506b07e1406003f9a0558e3",
+      "origin": "target/linux/airoha/patches-6.18/254-01-v7.5-dt-bindings-clock-reset-Add-econet-EN751221.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/254-02-v7.5-clk-airoha-Add-econet-EN751221-clock-reset-support-t.patch": {
+      "sha256": "737f2d732ba7128552c3cd357d02e2c91f01eba063c79121502e5f852af452d0",
+      "origin": "target/linux/airoha/patches-6.18/254-02-v7.5-clk-airoha-Add-econet-EN751221-clock-reset-support-t.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/255-v7.5-clk-en7523-reset-PCIE-HB-on-init-for-AN7581.patch": {
+      "sha256": "e2d48bff4a38f075248e51c7090a0d11eb9a06c8c6a94c39ef5e09e45d273229",
+      "origin": "target/linux/airoha/patches-6.18/255-v7.5-clk-en7523-reset-PCIE-HB-on-init-for-AN7581.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/256-01-v7.5-dt-bindings-clock-airoha-Add-additional-reset-for-PC.patch": {
+      "sha256": "68e72889b1163d32f7ee5bc6eda095787b4065ca225483b6670bd4d42c9c4037",
+      "origin": "target/linux/airoha/patches-6.18/256-01-v7.5-dt-bindings-clock-airoha-Add-additional-reset-for-PC.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/256-02-v7.5-clk-en7523-add-support-for-dedicated-PCIe-PERSTOUT-r.patch": {
+      "sha256": "065b16e148b5bb5c7a26bd0a496797b93468709c4f34a1b2760d1c150b138d51",
+      "origin": "target/linux/airoha/patches-6.18/256-02-v7.5-clk-en7523-add-support-for-dedicated-PCIe-PERSTOUT-r.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/257-01-v7.5-dt-bindings-clock-airoha-Add-PHY-binding-for-Serdes-.patch": {
+      "sha256": "539990fe602a7b06effd77b72a0a46a6b62b283a5ea57b1bcd1b9b09616e0afe",
+      "origin": "target/linux/airoha/patches-6.18/257-01-v7.5-dt-bindings-clock-airoha-Add-PHY-binding-for-Serdes-.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/257-02-v7.5-clk-en7523-Add-support-for-selecting-the-Serdes-port.patch": {
+      "sha256": "9dcf8857b7621732e4da26c772780c36444d42592cec4c57ee938025774acbec",
+      "origin": "target/linux/airoha/patches-6.18/257-02-v7.5-clk-en7523-Add-support-for-selecting-the-Serdes-port.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/258-v7.5-clk-en7523-do-not-sleep-in-the-EN7581-PCIe-clock-dis.patch": {
+      "sha256": "a9d64f0f954e7863c7d6f896af2182d8d463cc2a4751069905d47f3a0eec34af",
+      "origin": "target/linux/airoha/patches-6.18/258-v7.5-clk-en7523-do-not-sleep-in-the-EN7581-PCIe-clock-dis.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/259-01-v7.5-dt-bindings-clock-airoha-Document-support-for-AN7583.patch": {
+      "sha256": "fd565ff3787889e6e2953217815117ea4c3fdd90a63d9fa1e03f5812cbc3805c",
+      "origin": "target/linux/airoha/patches-6.18/259-01-v7.5-dt-bindings-clock-airoha-Document-support-for-AN7583.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/259-02-v7.5-clk-en7523-use-devm-variant-for-clk_hw_register-and-.patch": {
+      "sha256": "ee2eaa5b54e74c0a5b3338df2ece4e71242a8af43ad1f9d637151bbf508ce4be",
+      "origin": "target/linux/airoha/patches-6.18/259-02-v7.5-clk-en7523-use-devm-variant-for-clk_hw_register-and-.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/259-03-v7.5-clk-en7523-don-t-call-PCI-clk-OPs-for-early-unprepar.patch": {
+      "sha256": "0985b7ecc5767630b6947bc976ee371a069d5faac0aa48300ae21faed3cf1a06",
+      "origin": "target/linux/airoha/patches-6.18/259-03-v7.5-clk-en7523-don-t-call-PCI-clk-OPs-for-early-unprepar.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/259-04-v7.5-clk-en7523-protect-concurrent-access-to-reset-and-PC.patch": {
+      "sha256": "2f5053c21495aae24c380fdbf03c3a709a13658c7a0845185011b1052fe99eb9",
+      "origin": "target/linux/airoha/patches-6.18/259-04-v7.5-clk-en7523-protect-concurrent-access-to-reset-and-PC.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/259-05-v7.5-clk-en7523-convert-to-full-clk_hw-implementation-for.patch": {
+      "sha256": "d5206f6f056d89b1262f1069d8bdc61300f13c6bfc546cf1754e8321e93407f8",
+      "origin": "target/linux/airoha/patches-6.18/259-05-v7.5-clk-en7523-convert-to-full-clk_hw-implementation-for.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/259-06-v7.5-clk-en7523-add-support-for-.set_rate-for-en7581.patch": {
+      "sha256": "bc8ecc4cf841f2b4b6a72e1b3bbd99f908e59551feb23da3820f78c460146ffe",
+      "origin": "target/linux/airoha/patches-6.18/259-06-v7.5-clk-en7523-add-support-for-.set_rate-for-en7581.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/259-07-v7.5-clk-en7523-generalize-register-clocks-function.patch": {
+      "sha256": "bd3dbed4466e6d7d3a0b8408b8673c9e27a9c75b879e97d63816f2cfec669c6c",
+      "origin": "target/linux/airoha/patches-6.18/259-07-v7.5-clk-en7523-generalize-register-clocks-function.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/259-08-v7.5-clk-en7523-add-support-for-Airoha-AN7583-clock.patch": {
+      "sha256": "cded31354f11686f5bcf68dbfe4aff4201a7084aa2c797e80eb3831bc1149c08",
+      "origin": "target/linux/airoha/patches-6.18/259-08-v7.5-clk-en7523-add-support-for-Airoha-AN7583-clock.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
+    },
+    "openwrt-clock-refresh/target/linux/airoha/patches-6.18/600-08-clk-en7523-add-support-for-probing-SCU-child.patch": {
+      "sha256": "1f27eab0e64e5563bd29828350d3627e0044b30082ad5659cf976a6aa7e1c36a",
+      "origin": "target/linux/airoha/patches-6.18/600-08-clk-en7523-add-support-for-probing-SCU-child.patch@9fdf81defe107103244874a1fda6f8c7ed5070e1"
     }
   },
-  "archive_sha256": "1772c8c03e00a3640857cf2200018c6e4c3ae9f33387a2ddf8f6ca90e64eda6f"
+  "archive_sha256": "b8d25fcb6146bfd580f6bcaabdfe0268caecf8ed27d88b17d8c3669d97878145"
 }

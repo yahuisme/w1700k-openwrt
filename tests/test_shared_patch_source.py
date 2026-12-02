@@ -124,14 +124,12 @@ echo() { if [ "$*" = 2 ] && [ "$RESTORE" = no ]; then return 1; fi; command echo
                     destination = work / name
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     destination.write_text(text)
-                for directory in ('package/kernel/mt76',):
-                    shutil.copytree(source / directory, work / directory)
-                for name in ('package/kernel/linux/modules/crypto.mk',
-                             'target/linux/airoha/patches-6.18/609-02-clk-en7523-add-support-for-dedicated-PCIe-PERSTOUT-r.patch',
-                             'target/linux/airoha/patches-6.18/924-net-airoha-npu-use-coherent-mailbox-dma.patch'):
-                    target = work / name
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(source / name, target)
+                for directory in ('package/kernel/mt76', 'target/linux/airoha/patches-6.18'):
+                    shutil.copytree(source / directory, work / directory, symlinks=True)
+                name = 'package/kernel/linux/modules/crypto.mk'
+                target = work / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source / name, target)
                 official_templates = {p: (work / p).read_bytes() for p in TEMPLATES}
                 # Real native view is a required customization input, not an
                 # isolated stub that could let the complete script fail early.

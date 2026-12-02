@@ -2,7 +2,8 @@
 
 Source-only archive, deterministic gzip/tar; every member and the archive itself are SHA256-bound in `manifest.json`. No compiled binaries or generated Kconfig are included.
 
-- OpenWrt core `fb742de8e5126809fddf16fa2b5e82b016be0edb`, Linux `v6.18.64`.
+- Legacy OpenWrt core `fb742de8e5126809fddf16fa2b5e82b016be0edb`, Linux `v6.18.64`.
+- `openwrt-clock-refresh/`: the full 19 selected native clock patches from core `9fdf81defe107103244874a1fda6f8c7ed5070e1`, also Linux `v6.18.64`. The new caller leaves these patches unchanged; the test replays their clock driver hunks in native order.
 - ImmortalWrt core `73bc086a62f951d96e5d7404f04c4d73e141cad2`, Linux `v6.18.60`.
 - mt76 `0936617dc529ff9da0385221d3fa6de732231177`: complete files reached by every selected native and local mt76 patch. Other mt76 files are not reconstructed or compiled.
 - Original native mt76 patches, full mt76 recipes, full crypto package definitions, full native reset patch, and all ordered native clock-file touching patch sections. The Linux clock base file is complete; unrelated files in multi-file native kernel patches are deliberately excluded.

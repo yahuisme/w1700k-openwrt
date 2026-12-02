@@ -209,6 +209,70 @@ class NativeFixes(unittest.TestCase):
                                env=dict(os.environ, DK_PROFILE=str(recipe / 'user/default')), check=True)
                 self.assertEqual((base / '.config').read_text(), config)
 
+    def test_reviewed_openwrt_clock_refresh_uses_native_reset(self):
+        distro = json.loads((ROOT / 'user/default/build.json').read_text())['system']
+        prefix = 'openwrt-clock-refresh/'
+        clock_files = sorted(name.removeprefix(prefix) for name in self.files if name.startswith(prefix))
+        self.assertEqual(len(clock_files), 19)
+        native_reset = next(path for path in clock_files if 'PERSTOUT' in path)
+        clock_dir = Path(native_reset).parent
+        crypto = 'package/kernel/linux/modules/crypto.mk'
+        legacy_reset_controller = next(name for name in self.files if name.startswith('openwrt/clock-chain/600-12-'))
+        for case in ('reviewed', 'missing', 'drift', 'extra', 'series', 'mixed', 'mixed-controller', 'cbc-drift'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                recipe = self.recipe(base, distro)
+                work = self.setup_source(base, distro)
+                if case != 'mixed':
+                    (work / RESET).unlink()
+                self.populate(work, prefix.rstrip('/'))
+                if case == 'missing':
+                    (work / native_reset).unlink()
+                elif case == 'drift':
+                    (work / native_reset).write_bytes(b'unreviewed reset\n')
+                elif case == 'extra':
+                    (work / clock_dir / '259-09-unreviewed.patch').write_bytes(b'unreviewed successor\n')
+                elif case == 'series':
+                    (work / clock_dir / 'series').write_text(Path(native_reset).name + '\n')
+                elif case == 'mixed-controller':
+                    (work / clock_dir / Path(legacy_reset_controller).name).write_bytes(self.files[legacy_reset_controller])
+                elif case == 'cbc-drift':
+                    p = work / crypto
+                    p.write_text(p.read_text().replace('  TITLE:=MTK EIP93 crypto module',
+                                                       '  TITLE:=Changed EIP93 crypto module'))
+                snapshot = {p.relative_to(work): p.read_bytes() for p in work.rglob('*') if p.is_file()}
+                result = self.production(work, recipe)
+                if case != 'reviewed':
+                    self.assertNotEqual(result.returncode, 0)
+                    diagnostic = 'unreviewed EIP93 package' if case == 'cbc-drift' else 'unreviewed Airoha reset'
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertEqual(snapshot, {p.relative_to(work): p.read_bytes()
+                                                for p in work.rglob('*') if p.is_file()})
+                    continue
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse((work / RESET).exists())
+                self.assertEqual({path: (work / path).read_bytes() for path in clock_files},
+                                 {path: self.files[prefix + path] for path in clock_files})
+                eip = (work / crypto).read_text().split('define KernelPackage/crypto-hw-eip93\n')[1].split('\nendef')[0]
+                self.assertEqual(eip.count('+kmod-crypto-cbc'), 1)
+                kernel = base / 'kernel'
+                self.populate(kernel, 'linux-6.18.64')
+                driver = 'drivers/clk/clk-en7523.c'
+                for path in clock_files:
+                    patch = (work / path).read_bytes()
+                    if (b'--- a/' + driver.encode()) in patch:
+                        # Replay the driver's part in native order. This fixture
+                        # does not include unrelated files from these patches.
+                        part = patch.split(b'--- a/' + driver.encode(), 1)[1]
+                        part = part.split(b'\n--- a/', 1)[0].split(b'\ndiff --git ', 1)[0]
+                        apply(kernel, b'--- a/' + driver.encode() + part.rstrip(b'\n') + b'\n')
+                reset = (kernel / driver).read_text().split('static int en7523_reset_update(', 1)[1].split('\n}', 1)[0]
+                self.assertIn('bool inverted = false;', reset)
+                self.assertIn('if (offset == REG_NP_SCU_PCIC)\n\t\tinverted = true;', reset)
+                self.assertIn('val = readl(addr);\n\tif (assert ^ inverted)\n'
+                              '\t\tval |= BIT(id % RST_NR_PER_BANK);\n\telse\n'
+                              '\t\tval &= ~BIT(id % RST_NR_PER_BANK);\n\twritel(val, addr);', reset)
+
     def check_source_models(self, mt):
         npu = (mt / 'npu.c').read_text()
         header = (mt / 'mt76.h').read_text()
@@ -409,7 +473,8 @@ class NativeFixes(unittest.TestCase):
                                       'unreviewed mt76 source' if fault in ('version', 'mirror') else
                                       'unreviewed mt76 native patches' if fault == 'native-patch' else
                                       'unreviewed mt76 patch series' if fault.startswith('series') else
-                                      'unreviewed Airoha reset/EIP93 source')
+                                      'unreviewed EIP93 package' if fault == 'cbc-absorbed' else
+                                      'unreviewed Airoha reset source')
                         self.assertIn('ERROR: ' + diagnostic, result.stderr)
                     after = {str(p.relative_to(work)): p.read_bytes() for p in work.rglob('*') if p.is_file()}
                     self.assertEqual(before, after)

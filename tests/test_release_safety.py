@@ -307,11 +307,11 @@ args=sys.argv[1:]; root=Path(os.environ['STUB_ROOT']); mode=os.environ['CASE']
 with (root/'calls').open('a') as f: f.write(json.dumps(args)+'\\n')
 ''' + DRAFT_API + '''
 current_release_call(args, mode)
-if args == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']:
+if args == GRAPHQL_API:
     rows, = json.loads((root/'releases.json').read_text())
     deleted = root/'deleted'
     removed = set(map(int, deleted.read_text().splitlines())) if deleted.exists() else set()
-    print(json.dumps([[row for row in rows if row['id'] not in removed]]))
+    print_inventory([[row for row in rows if row['id'] not in removed]])
 elif len(args) == 4 and args[0]=='api' and '/git/ref/tags/' in args[1] and args[2:] == ['--jq', '.object.sha']:
     print('c'*40)
 elif args == ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha']:

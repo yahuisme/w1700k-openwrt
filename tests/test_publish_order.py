@@ -62,7 +62,8 @@ class PublishOrderTests(unittest.TestCase):
                               + DRAFT_API + '''
 current_release_call(args, os.environ['FAULT'])
 if args == API:
-    print('[[]]')
+    print_inventory([[dict(id=CURRENT_ID, tag_name=Path('firmware/version.txt').read_text().strip(),
+                           draft=False, prerelease=False, published_at='2026-01-01T00:00:00Z')]])
 elif args[-2:] == ['--jq', '.object.sha']:
     print(os.environ['GITHUB_SHA'])
 else:
@@ -88,7 +89,7 @@ python3() {
   if [ "$1" = /cache-scripts/build_installer.py ]; then [ "$FAULT" != 'Build installer' ]; return; fi
   [ "$STEP_NAME" != "$FAULT" ] || [ "$STEP_NAME" = 'Publish firmware and prune releases' ] || return 23
   case "$1" in
-    scripts/validate_firmware.py|scripts/verify_staged.py|scripts/verify_release.py) command python3 "$@"; return;;
+    scripts/validate_firmware.py|scripts/verify_staged.py|scripts/verify_release.py|scripts/release_inventory.py|scripts/release_retention.py) command python3 "$@"; return;;
   esac
   [ "$STEP_NAME" != "$FAULT" ] || [ "$STEP_NAME" = 'Publish firmware and prune releases' ] || return 23
   if [ "$2" = admit ]; then printf 'save=true\\n' >> "$GITHUB_OUTPUT"; else printf 'save=true\\n'; fi
@@ -252,14 +253,14 @@ if a[:2] == ['api', 'repos/fixture/repo/git/ref/heads/main']:
     print(os.environ['GITHUB_SHA']); sys.exit(0)
 elif len(a) == 4 and a[0] == 'api' and '/git/ref/tags/' in a[1] and a[2:] == ['--jq', '.object.sha']:
     print('c'*40); sys.exit(0)
-elif a == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']:
+elif a == GRAPHQL_API:
     current = Path('firmware/version.txt').read_text().strip()
     old = current.rsplit('-r', 1)[0] + '-r1-24.01.01_08.00.00'
     if 'releases' not in s:
         s['releases'] = [dict(tag_name=tag, id=1000 if tag == current else i, draft=False,
                               prerelease=False, published_at=f'2024-01-0{i}T00:00:00Z')
                          for i,tag in enumerate([old,current],1)]
-    p.write_text(json.dumps(s)); print(json.dumps([s['releases']])); sys.exit(0)
+    p.write_text(json.dumps(s)); print_inventory([s['releases']]); sys.exit(0)
 elif a == ['api', 'repos/fixture/repo/releases/1']:
     p.write_text(json.dumps(s)); print(json.dumps(s['releases'][0])); sys.exit(0)
 elif a == ['api', '--method', 'DELETE', 'repos/fixture/repo/releases/1']:

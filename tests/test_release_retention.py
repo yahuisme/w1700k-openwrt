@@ -59,14 +59,19 @@ if args == ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha
     before_public = (fault == 'advance-before-public' and Path('draft-api.json').exists()
                      and json.loads(Path('draft-api.json').read_text()).get('draft_reads') == 2)
     print('b' * 40 if stale or before_public else os.environ['GITHUB_SHA'])
-elif args == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']:
+elif args == REST_API and fault == 'rest-omits-current':
+    pages = json.loads(Path('pages.json').read_text())
+    print(json.dumps([[row for row in pages[0] if row['id'] != CURRENT_ID]]))
+    sys.exit(0)
+elif args == GRAPHQL_API:
     again = Path('listed').exists()
     Path('listed').touch()
     deleted = Path('deleted')
     if deleted.exists():
+        first_post_read = not Path('post-list').exists()
         Path('post-list').touch()
         if Path('after.json').exists():
-            print(Path('after.json').read_text())
+            print_inventory_file(Path('after.json'))
         else:
             removed = set(map(int, deleted.read_text().splitlines()))
             rows = [row for page in json.loads(Path('pages.json').read_text()) for row in page
@@ -75,7 +80,10 @@ elif args == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_p
                 tag = next(row['tag_name'] for page in json.loads(Path('pages.json').read_text())
                            for row in page if row['id'] == 1)
                 rows.append(dict(id=2000, tag_name=tag, published_at=None, draft=True, prerelease=False))
-            print(json.dumps([rows[i:i+100] for i in range(0, len(rows), 100)]))
+            if fault == 'same-count-post-list-drift' and not first_post_read:
+                rows[0] = dict(id=2000, tag_name=os.environ['FIXTURE_OLD_TAG'], published_at=None,
+                               draft=True, prerelease=False)
+            print_inventory([rows[i:i+100] for i in range(0, len(rows), 100)])
         sys.exit(19 if fault == 'post-list-error' else 0)
     if again and fault in ('anchor-replaced-before-delete', 'candidate-replaced-before-delete'):
         replaced = 1000 if fault.startswith('anchor-') else 1
@@ -84,9 +92,9 @@ elif args == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_p
             for row in page:
                 if row['id'] == replaced:
                     row['id'] = 2000
-        print(json.dumps(pages))
+        print_inventory(pages)
         sys.exit(0)
-    print(Path('pages.json').read_text())
+    print_inventory_file(Path('pages.json'))
     sys.exit(19 if fault == 'list' else 0)
 
 elif len(args) == 4 and args[0] == 'api' and '/git/ref/tags/' in args[1] and args[2:] == ['--jq', '.object.sha']:
@@ -144,7 +152,7 @@ class RetentionTests(unittest.TestCase):
                 (base / 'after.json').write_text(after if isinstance(after, str) else json.dumps(after))
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ['PATH'],
                        GITHUB_SHA='a' * 40, GITHUB_REPOSITORY='fixture/repo', FAULT=fault,
-                       SYSTEM=MATRIX['system'])
+                       SYSTEM=MATRIX['system'], FIXTURE_OLD_TAG=OLD)
             self.assertIn('${{ steps.stage.outputs.acceptance }}', BLOCK)
             block = BLOCK.replace('${{ steps.stage.outputs.acceptance }}', acceptance(base))
             result = subprocess.run(['bash', '-e', '-c', block],
@@ -173,11 +181,13 @@ class RetentionTests(unittest.TestCase):
                     continue
                 self.assertEqual(calls[index+1], API, calls)
                 post_lists += 1
+                if calls[index+2:index+3] == [API]:
+                    post_lists += 1
                 if fault in ('old-ref-error', 'invalid-old-ref'):
                     continue
                 if tag not in kept_tags:
                     push = tag_delete(tag)
-                    self.assertEqual(calls[index+2:index+4], [MAIN, push], calls)
+                    self.assertEqual(calls[index+2:index+5], [API, MAIN, push], calls)
                     targets.append(push)
             self.assertCountEqual([c for c in calls if c[0] == 'git'], targets, calls)
             if fault.startswith('replaced-'):
@@ -226,6 +236,9 @@ class RetentionTests(unittest.TestCase):
 
     def test_current_plus_one_old_deletes_exact_release_and_tag(self):
         self.replay([[release(OLD, 1), release(CURRENT, 3)]], [1], checked=[1])
+
+    def test_rest_list_omitting_verified_publication_does_not_block_retention(self):
+        self.replay([[release(OLD, 1), release(CURRENT, 3)]], [1], checked=[1], fault='rest-omits-current')
 
     def test_draft_and_public_readback_use_only_the_uploaded_attachment_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -392,6 +405,12 @@ class RetentionTests(unittest.TestCase):
         current, old, previous = release(CURRENT, 3), release(OLD, 1), release(PREVIOUS, 2)
         result = self.replay([[old, previous, current]], [1], fault='post-list-error', kept_tags=(OLD,))
         self.assertIn('stopping cleanup', result.stdout)
+
+    def test_same_count_post_delete_inventory_drift_keeps_tag_and_stops_cleanup(self):
+        others = [release(f'unrelated-{i}', 20, id=i + 100) for i in range(100)]
+        result = self.replay([others, [release(OLD, 1), release(PREVIOUS, 2), release(CURRENT, 3)]],
+                             [1], fault='same-count-post-list-drift', kept_tags=(OLD,))
+        self.assertIn('Release inventory changed before tag deletion', result.stdout)
 
     def test_deleted_id_still_listed_stops_cleanup(self):
         current, old, previous = release(CURRENT, 3), release(OLD, 1), release(PREVIOUS, 2)

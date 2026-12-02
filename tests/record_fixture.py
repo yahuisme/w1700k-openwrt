@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import subprocess
 
+from release_inventory_fixture import GRAPHQL_API, GRAPHQL_STUB
+
 
 def external_provenance(base):
     """Schema-only metadata fixture; no network, APK or signature verification."""
@@ -94,7 +96,7 @@ DRAFT_SLUG = 'untagged-17f572b6a54d80e6ef59'
 DRAFT_URL = 'https://github.com/fixture/repo/releases/tag/' + DRAFT_SLUG
 DISCOVER_DRAFT = ['api', 'repos/fixture/repo/releases/tags/' + DRAFT_SLUG]
 CURRENT_ID = 1000
-API = ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']
+API = GRAPHQL_API
 PUBLIC = ['api', '--method', 'PATCH', 'repos/fixture/repo/releases/1000',
           '-F', 'draft=false', '-f', 'make_latest=true', '-f', 'target_commitish=' + 'a' * 40, '--silent']
 
@@ -105,7 +107,7 @@ DISCOVER_DRAFT = {DISCOVER_DRAFT!r}
 CURRENT_ID = {CURRENT_ID!r}
 API = {API!r}
 PUBLIC = {PUBLIC!r}
-''' + r'''
+''' + GRAPHQL_STUB + r'''
 def current_release_call(args, fault):
     version_path = Path('firmware/version.txt')
     if not version_path.exists():
@@ -178,8 +180,7 @@ def current_release_call(args, fault):
                 'malformed-draft-url': draft_url + '?query=1'}
         save(); print(urls.get(fault, draft_url)); sys.exit(0)
     if args == API and uploaded and not state.get('public'):
-        # The REST list can omit an uploaded draft although exact lookup works.
-        print(json.dumps([[dict(id=2000, tag_name='previous-public', draft=False)]])); sys.exit(0)
+        sys.exit('Unexpected inventory read before publication')
     if args == lookup and uploaded and not state.get('public'):
         row = dict(id=CURRENT_ID, tag_name=tag, draft=True, html_url=draft_url)
         changes = {'wrong-draft-url': {'html_url': draft_url + '-different'},

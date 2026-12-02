@@ -42,6 +42,7 @@ def select(pages, system, current, verified_id):
         rf'W1700K-{family}-{REV}-{DATE}[-_]{TIME}',
         rf'W1700K-{family}_{DATE}[-_]{TIME}_{REV}',
     )]
+    # release_inventory.py requests 100 entries per page.
     if (not isinstance(pages, list) or not pages or any(not isinstance(p, list) for p in pages)
             or any(len(p) != 100 for p in pages[:-1]) or not 1 <= len(pages[-1]) <= 100):
         raise ValueError('Invalid or inconsistent release inventory pages')

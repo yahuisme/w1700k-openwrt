@@ -434,10 +434,10 @@ jobs:
         release_id=$(python3 scripts/verify_release.py --public-id "$draft_id" "$VERSION" "$proof" "$acceptance")
         # Recheck before pruning, before removing older standard releases.
         current_main
-        # Only remove older releases after a complete inventory read.
-        release_inventory="repos/$GITHUB_REPOSITORY/releases?per_page=100"
+        # The REST list can omit newly published releases even after exact
+        # readback succeeds. Require a complete GraphQL inventory instead.
         refresh_releases() {
-          releases=$(gh api --paginate --slurp "$release_inventory") &&
+          releases=$(python3 scripts/release_inventory.py) &&
             eligible=$(python3 scripts/release_retention.py "$SYSTEM" "$VERSION" "$release_id" <<< "$releases")
         }
         if refresh_releases; then
@@ -487,6 +487,13 @@ jobs:
             if [ "$tag_state" != unused ]; then
               echo "::warning::Keeping tag $tag: a Release still uses it"
               continue
+            fi
+            # A count-preserving change between pages can hide a reused tag.
+            # Require two matching reads; the Release and Git APIs are not atomic.
+            post_delete_releases=$releases
+            if ! refresh_releases || [[ "$releases" != "$post_delete_releases" ]]; then
+              echo "::warning::Keeping tag $tag: Release inventory changed before tag deletion or could not be confirmed; stopping cleanup"
+              break
             fi
             if ! current_main; then
               echo "::warning::Keeping tag $tag: could not verify main"

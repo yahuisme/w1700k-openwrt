@@ -69,9 +69,11 @@ def rebuild(source, packages, phase):
                  'EXTERNAL_PACKAGES=', 'EXTERNAL_REPOSITORIES=']
     started, status = time.monotonic(), 'not-started'
     try:
+        # Lean outputs use profiles.json and the frozen payload proof. The
+        # native sha256sums belongs to the formal target restored after assembly.
         for targets in (['-j1', 'package/install'],
                         ['-j' + str(os.cpu_count() or 1), 'target/install'],
-                        ['-j1', 'json_overview_image_info', 'checksum']):
+                        ['-j1', 'json_overview_image_info']):
             subprocess.run(['make', *targets, *overrides], cwd=source,
                            env=environment, check=True)
         status = 0

@@ -28,7 +28,7 @@ APPS = {'luci', 'luci-base', 'luci-app-firewall', 'luci-theme-aurora',
         'curl', 'jq', 'etherwake', 'relayd'}
 REFRESH = '\tpython3 /cache-scripts/external_packages.py snapshot $(TOPDIR) $(STAGING_DIR_HOST)/bin/apk\n'
 VERIFY_ROOT = '\tpython3 /cache-scripts/external_packages.py verify-root $(1) $(TOPDIR)/.external-packages/provenance.json\n'
-METADATA = ('json_overview_image_info', 'checksum')
+METADATA = ('json_overview_image_info',)
 LEAN_RECOVERY = b'lean-native-recovery-without-installer'
 OUTER_INSTALLER = b'lean-native-outer-installer'
 SOURCE_COMMIT = 'a' * 40
@@ -100,6 +100,7 @@ class InstallerBuild(unittest.TestCase):
             for name in names:
                 (directory / name).write_bytes(('formal-' + name).encode())
             (directory / 'formal.manifest').write_text('\n'.join(sorted(formal_packages)) + '\n')
+            (directory / 'sha256sums').write_text('formal native checksum list\n')
 
             def manifest():
                 rows = [dict(name=name, size=(directory / name).stat().st_size,
@@ -254,6 +255,8 @@ class InstallerBuild(unittest.TestCase):
                     (directory / upgrade).write_bytes(b'not-the-formal-sysupgrade')
                     (directory / recovery).write_bytes(original[recovery][0] if round_number == 0 and fail == 'stale-inner-image' else LEAN_RECOVERY if round_number == 0 else OUTER_INSTALLER)
                     (directory / chain).write_bytes(b'not-the-formal-chainloader')
+                    # Lean output accepts native per-image metadata, not a native checksum list.
+                    (directory / 'sha256sums').unlink(missing_ok=True)
                 else:
                     manifest()
                     if index == 5 and fail == 'config-mutated':

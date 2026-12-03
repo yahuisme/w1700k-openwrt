@@ -96,7 +96,7 @@ class SourceRevisionTests(unittest.TestCase):
             git('add', '.')
             git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'fixture')
             sha = git('rev-parse', 'HEAD')
-            for failure in ('', 'clone', 'revision'):
+            for failure in ('', 'clone', 'revision', 'origin'):
                 with self.subTest(failure=failure), tempfile.TemporaryDirectory(dir=base) as work:
                     work = Path(work)
                     (work / 'package').mkdir()
@@ -107,7 +107,9 @@ class SourceRevisionTests(unittest.TestCase):
                         [ "$FAIL" != clone ] || return 19
                         command git clone --quiet "$DONOR" "${@: -1}"
                       else
-                        [ "$FAIL" != revision ] || return 19
+                        case "$FAIL:$3" in
+                          revision:rev-parse|origin:remote) return 19 ;;
+                        esac
                         command git "$@"
                       fi
                     }
@@ -116,8 +118,10 @@ class SourceRevisionTests(unittest.TestCase):
                                             env=dict(os.environ, DONOR=str(donor), FAIL=failure),
                                             text=True, capture_output=True)
                     if failure:
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertNotIn('installed successfully.', result.stdout)
+                        self.assertEqual(result.returncode, 19 if failure != 'clone' else 1,
+                                         result.stdout + result.stderr)
+                        self.assertFalse((work / '.custom-revisions.tsv').exists())
+                        self.assertEqual(list((work / 'package').iterdir()), [])
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertEqual(result.stdout.count(sha), 1, result.stdout)

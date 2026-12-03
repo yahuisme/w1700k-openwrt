@@ -55,13 +55,19 @@ def restore(kind, root, archive, expected, restored, outcome):
                 keyfile = archive / 'key'
                 if keyfile.is_symlink() or not keyfile.is_file():
                     raise ValueError('missing/linked exact cache metadata')
-                keyfile.read_text()
-                with redirect_stdout(sys.stderr):
-                    if kind == 'toolchain':
-                        toolchain.restore(root, archive, expected)
-                        toolchain.validate_artifacts(root)
-                    elif not bootstrap.restore(root, archive, expected):
-                        raise ValueError('bootstrap archive disappeared before restore')
+                restorer = toolchain if kind == 'toolchain' else bootstrap
+                try:
+                    with redirect_stdout(sys.stderr):
+                        restored_ok = restorer.restore(root, archive, expected)
+                except FileNotFoundError as exc:
+                    # Missing archive inputs are recoverable, not cleanup failures.
+                    if exc.filename not in (str(candidate), str(keyfile)):
+                        raise
+                    raise ValueError(f'exact cache input disappeared: {exc.filename}') from exc
+                if not restored_ok:
+                    raise ValueError(f'{kind} archive disappeared before restore')
+                if kind == 'toolchain':
+                    toolchain.validate_artifacts(root)
             else:
                 subprocess.run(['tar', '--gzip', '-xf', str(candidate), '-C', str(root)], check=True)
             hit = True

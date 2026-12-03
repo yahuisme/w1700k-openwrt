@@ -232,13 +232,13 @@ class KeyTests(unittest.TestCase):
         expected = self.key()
         self.cache.pack(self.root, archive, 'toolchain', expected)
         self.put('build_dir/stale-target/object', 'must disappear')
-        self.cache.restore(self.root, archive, expected)
+        self.assertIs(self.cache.restore(self.root, archive, expected), True)
         self.assertFalse((self.root / 'build_dir/stale-target').exists())
         self.assertEqual((self.root / 'build_dir/host/.built').stat().st_mtime_ns,
                          1700000000123456789)
         with self.assertRaisesRegex(ValueError, 'key mismatch'):
             self.cache.restore(self.root, archive, 'wrong-key')
-        self.cache.restore(self.root, archive / 'absent', expected)
+        self.assertIs(self.cache.restore(self.root, archive / 'absent', expected), False)
         self.assertFalse((self.root / 'staging_dir').exists())
         with self.assertRaisesRegex(ValueError, 'incomplete'):
             self.cache.pack(self.root, archive, 'toolchain', expected)

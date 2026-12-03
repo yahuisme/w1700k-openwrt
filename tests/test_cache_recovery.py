@@ -1,4 +1,5 @@
 """Recovery exercises native tar and production CLIs, never firmware compilation."""
+from contextlib import redirect_stderr, redirect_stdout
 import gzip
 import io
 import os
@@ -9,6 +10,7 @@ import tarfile
 import tempfile
 import unittest
 import zlib
+from unittest.mock import patch
 from workflow_fixture import build_job
 
 REPO = Path(__file__).resolve().parents[1]
@@ -51,51 +53,107 @@ class RecoveryTests(unittest.TestCase):
                     self.assertFalse((self.root / 'staging_dir/host').exists())
                     self.assertEqual(list(self.archive.iterdir()), [])
 
-    def test_bootstrap_disappearing_at_restore_is_not_an_effective_hit(self):
-        from contextlib import redirect_stderr, redirect_stdout
-        from unittest.mock import patch
-        from scripts import bootstrap_cache, cache_recovery
+    def test_archive_disappearing_at_restore_is_not_an_effective_hit(self):
+        from scripts import bootstrap_cache, cache, cache_recovery
 
-        snapshot = self.truncated('bootstrap')
-        (self.archive / 'key').write_text('matched\n')
-        restore = bootstrap_cache.restore
+        for kind, module in (('toolchain', cache), ('bootstrap', bootstrap_cache)):
+            with self.subTest(kind=kind):
+                self.pack_exact(kind)
+                snapshot, = self.archive.glob('*.tar.*')
+                restore = module.restore
 
-        def archive_disappeared(*args):
-            snapshot.unlink()
-            return restore(*args)
+                def archive_disappeared(*args):
+                    snapshot.unlink()
+                    return restore(*args)
+
+                outputs, diagnostics = io.StringIO(), io.StringIO()
+                with patch.object(module, 'restore', side_effect=archive_disappeared) as owner, \
+                        redirect_stdout(outputs), redirect_stderr(diagnostics):
+                    cache_recovery.restore(kind, self.root, self.archive, 'matched', 'matched', 'success')
+                owner.assert_called_once()
+                self.assertEqual(outputs.getvalue(), 'hit=false\nmatched-key=\npoisoned=true\n')
+                self.assertIn(f'{kind} archive disappeared before restore', diagnostics.getvalue())
+                self.assertFalse((self.root / 'build_dir/host').exists())
+                self.assertFalse((self.root / 'staging_dir/host').exists())
+                self.assertEqual(list(self.archive.iterdir()), [])
+
+    def test_valid_exact_archives_read_key_once_and_disappearing_key_is_cold(self):
+        from scripts import cache_recovery
+
+        for kind in ('toolchain', 'bootstrap'):
+            for disappears in (False, True):
+                with self.subTest(kind=kind, disappears=disappears):
+                    self.pack_exact(kind)
+                    key = self.archive / 'key'
+                    reads = []
+                    read_text = Path.read_text
+
+                    def read(path, *args, **kwargs):
+                        if path == key:
+                            reads.append(path)
+                            if disappears:
+                                path.unlink()
+                        return read_text(path, *args, **kwargs)
+
+                    outputs, diagnostics = io.StringIO(), io.StringIO()
+                    with patch.object(Path, 'read_text', read), redirect_stdout(outputs), redirect_stderr(diagnostics):
+                        cache_recovery.restore(kind, self.root, self.archive, 'matched', 'matched', 'success')
+                    self.assertEqual(reads, [key])
+                    if disappears:
+                        self.assertEqual(outputs.getvalue(), 'hit=false\nmatched-key=\npoisoned=true\n')
+                        self.assertIn(f'Cache restore rejected; cold {kind}', diagnostics.getvalue())
+                        self.assertFalse((self.root / 'build_dir/host').exists())
+                        self.assertFalse((self.root / 'staging_dir/host').exists())
+                        self.assertEqual(list(self.archive.iterdir()), [])
+                    else:
+                        self.assertEqual(outputs.getvalue(), 'hit=true\nmatched-key=matched\npoisoned=false\n')
+                        self.assertTrue((self.root / 'staging_dir/host/bin/ccache').exists())
+
+    def test_toolchain_archive_disappearing_on_open_is_cold(self):
+        from scripts import cache_recovery
+
+        self.pack_exact('toolchain')
+        snapshot, = self.archive.glob('*.tar.zst')
+        open_path = Path.open
+
+        def open_disappeared(path, *args, **kwargs):
+            if path == snapshot:
+                path.unlink()
+            return open_path(path, *args, **kwargs)
 
         outputs, diagnostics = io.StringIO(), io.StringIO()
-        with patch.object(bootstrap_cache, 'restore', side_effect=archive_disappeared) as owner, \
-                redirect_stdout(outputs), redirect_stderr(diagnostics):
-            cache_recovery.restore('bootstrap', self.root, self.archive, 'matched', 'matched', 'success')
-        owner.assert_called_once()
+        with patch.object(Path, 'open', open_disappeared), redirect_stdout(outputs), redirect_stderr(diagnostics):
+            cache_recovery.restore('toolchain', self.root, self.archive, 'matched', 'matched', 'success')
         self.assertEqual(outputs.getvalue(), 'hit=false\nmatched-key=\npoisoned=true\n')
-        self.assertIn('Cache restore rejected; cold bootstrap', diagnostics.getvalue())
+        self.assertIn(f'exact cache input disappeared: {snapshot}', diagnostics.getvalue())
         self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(list(self.archive.iterdir()), [])
+
+    def pack_exact(self, kind):
+        for tool in ('ccache', 'cmake'):
+            p = self.root / 'build_dir/host' / (tool + '-1')
+            p.mkdir(parents=True, exist_ok=True)
+            (p / '.built').touch()
+            p = self.root / 'staging_dir/host/stamp' / ('.' + tool + '_installed')
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.touch()
+        exe = self.root / 'staging_dir/host/bin/ccache'
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_text('#!/bin/sh\nexit 0\n')
+        exe.chmod(0o755)
+        for name in ('build_dir/toolchain-test', 'staging_dir/toolchain-test'):
+            (self.root / name).mkdir(parents=True, exist_ok=True)
+            (self.root / name / 'keep').write_text('toolchain')
+        script = 'cache.py' if kind == 'toolchain' else 'bootstrap_cache.py'
+        mode = 'toolchain' if kind == 'toolchain' else 'pack'
+        packed = subprocess.run([sys.executable, str(REPO / 'scripts' / script), mode,
+                                 str(self.root), str(self.archive), 'matched'], capture_output=True, text=True)
+        self.assertEqual(packed.returncode, 0, packed.stderr)
 
     def test_exact_valid_archives_report_healthy_and_miss_cannot_reuse_leftovers(self):
         for kind in ('toolchain', 'bootstrap'):
             with self.subTest(kind=kind):
-                for tool in ('ccache', 'cmake'):
-                    p = self.root / 'build_dir/host' / (tool + '-1')
-                    p.mkdir(parents=True, exist_ok=True)
-                    (p / '.built').touch()
-                    p = self.root / 'staging_dir/host/stamp' / ('.' + tool + '_installed')
-                    p.parent.mkdir(parents=True, exist_ok=True)
-                    p.touch()
-                exe = self.root / 'staging_dir/host/bin/ccache'
-                exe.parent.mkdir(parents=True, exist_ok=True)
-                exe.write_text('#!/bin/sh\nexit 0\n')
-                exe.chmod(0o755)
-                for name in ('build_dir/toolchain-test', 'staging_dir/toolchain-test'):
-                    (self.root / name).mkdir(parents=True, exist_ok=True)
-                    (self.root / name / 'keep').write_text('toolchain')
-                script = 'cache.py' if kind == 'toolchain' else 'bootstrap_cache.py'
-                mode = 'toolchain' if kind == 'toolchain' else 'pack'
-                packed = subprocess.run([sys.executable, str(REPO / 'scripts' / script), mode,
-                                         str(self.root), str(self.archive), 'matched'], capture_output=True, text=True)
-                self.assertEqual(packed.returncode, 0, packed.stderr)
+                self.pack_exact(kind)
                 result = self.cli(kind)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('hit=true\n', result.stdout)
@@ -221,7 +279,6 @@ class RecoveryTests(unittest.TestCase):
 
     def test_unknown_and_cleanup_errors_still_fail_closed(self):
         import importlib.util
-        from unittest.mock import patch
         sys.path.insert(0, str(REPO / 'scripts'))
         self.addCleanup(lambda: sys.path.remove(str(REPO / 'scripts')))
         spec = importlib.util.spec_from_file_location('recovery', SCRIPT)
@@ -236,9 +293,24 @@ class RecoveryTests(unittest.TestCase):
         with patch.object(module.toolchain, 'restore', side_effect=OSError('unexpected')):
             with self.assertRaises(OSError):
                 module.restore('toolchain', self.root, self.archive, 'matched', 'matched', 'success')
+        with patch.object(module.toolchain, 'restore', side_effect=FileNotFoundError(2, 'internal', self.root / 'lost')):
+            with self.assertRaisesRegex(FileNotFoundError, 'internal'):
+                module.restore('toolchain', self.root, self.archive, 'matched', 'matched', 'success')
         with patch.object(module, 'clear_restored', side_effect=PermissionError('cleanup')):
             with self.assertRaises(PermissionError):
                 module.restore('toolchain', self.root, self.archive, 'matched', 'matched', 'success')
+        # A real stale subtree reaches final cleanup after archive rejection.
+        stale = self.archive / 'stale'
+        stale.mkdir()
+        error = FileNotFoundError(2, 'cleanup lost a child', str(stale / 'child'))
+        outputs, diagnostics = io.StringIO(), io.StringIO()
+        with patch.object(module.shutil, 'rmtree', side_effect=error) as remove, \
+                redirect_stdout(outputs), redirect_stderr(diagnostics):
+            with self.assertRaisesRegex(FileNotFoundError, 'cleanup lost a child'):
+                module.restore('toolchain', self.root, self.archive, 'matched', 'matched', 'success')
+        remove.assert_called_once_with(stale)
+        self.assertIn('Cache restore rejected; cold toolchain', diagnostics.getvalue())
+        self.assertEqual(outputs.getvalue(), '')
 
     def test_invalid_gzip_and_missing_key_are_cold(self):
         for kind in ('ccache', 'dl', 'toolchain', 'bootstrap'):

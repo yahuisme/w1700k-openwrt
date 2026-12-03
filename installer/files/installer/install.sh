@@ -184,6 +184,19 @@ get_dsd_value() {
   grep -m1 "^${key}=" "$src" | cut -d= -f2-
 }
 
+read_factory_ecc_failures() {
+  local path=/sys/class/mtd/mtd0/ecc_failures count newline='
+'
+  # ash drops NUL bytes and trailing newlines in substitutions; preserve
+  # both as validation inputs rather than silently accepting bad bytes.
+  count="$(tr '\000' '?' < "$path" && printf '.')" || die "Cannot read $path"
+  count="${count%"$newline."}"
+  case "$count" in
+    ''|0[0-9]*|*[!0-9]*) die "Invalid counter in $path";;
+  esac
+  printf '%s\n' "$count"
+}
+
 factory_read_failed() {
   printf 'ERROR: %s read failed at /dev/mtd0 offset 0x%08x\n' "$2" "$3" >&2
   exit "$1"
@@ -362,7 +375,6 @@ load_upgrade_helpers() {
   . /lib/functions.sh
   . /lib/upgrade/common.sh
   . /lib/upgrade/nand.sh
-  . /lib/upgrade/fit.sh
   command -v nand_upgrade_fit >/dev/null || die "Missing upgrade helper: nand_upgrade_fit"
   command -v nand_find_volume >/dev/null || die "Missing upgrade helper: nand_find_volume"
 }
@@ -398,8 +410,12 @@ fi
 
 stage "read factory data"
 log "Generating factory.bin on device..."
+# A successful NAND read can still return bytes with uncorrectable ECC.
+ecc_before="$(read_factory_ecc_failures)"
 get_factory_eeprom "$EEPROM_ABS_OFF" "$EEPROM_LEN" "9079" "$EEPROM_DUMP"
 get_factory_macs "$DSD_OFF" "$DSD_LEN"
+ecc_after="$(read_factory_ecc_failures)"
+[ "$ecc_before" = "$ecc_after" ] || die "mtd0/ecc_failures changed during factory reads ($ecc_before -> $ecc_after)"
 build_factory_volume "$EEPROM_DUMP" "$FACTORY_BIN"
 require_file "$FACTORY_BIN"
 

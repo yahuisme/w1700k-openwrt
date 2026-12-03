@@ -14,6 +14,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SYSTEM = json.loads((ROOT / 'user/default/build.json').read_text())['system']
+VENDOR_ECC = 'sys/class/mtd/mtd0/ecc_failures'
 
 
 class InstallerSourceTest(unittest.TestCase):
@@ -61,6 +62,7 @@ class InstallerTest(unittest.TestCase):
             for k,v in {"name":name,"size":size,"offset":off,"erasesize":131072}.items():
                 self.put(f"sys/class/mtd/mtd{n}/{k}", str(v)+"\n")
         self.put('sys/class/mtd/mtd2/writesize', '2048\n')
+        self.put(VENDOR_ECC, '0\n')
         self.put("proc/device-tree/compatible", b"gemtek,w1700k-ubi\0airoha,an7581\0")
         self.put("sys/class/ubi/ubi0/mtd_num", "2\n")
         for n in range(5):
@@ -131,16 +133,22 @@ echo "$name" > "/sys/class/ubi/ubi0_$id/name"
 if [ "$2" = -s ]; then cat > "$1"; else cp "$2" "$1"; fi
 ''')
 
-    def test_real_helpers_first_migration_and_ttl_recovery(self):
+    def test_real_helpers_first_migration_and_ttl_recovery_without_fit_sh(self):
         self.real_upgrade_helpers()
+        (self.root / 'lib/upgrade/fit.sh').unlink()
+        # Prior failures do not invalidate reads whose counter stays unchanged.
+        self.put(VENDOR_ECC, '4294967295\n')
+
         # No existing volume is required: first migration, damaged/unattached
-        # UBI and attached-but-empty UBI all reach the same rebuild path.
-        for scenario in ["first-migration", "damaged-unattached", "attached-empty", "missing-fit"]:
+        # UBI and attached layouts all reach the same rebuild path.
+        for scenario in ["existing", "first-migration", "damaged-unattached", "attached-empty", "missing-fit"]:
             with self.subTest(scenario=scenario):
                 for path in (self.root / "sys/class/ubi").glob("ubi0*"):
                     shutil.rmtree(path)
-                if scenario in ["attached-empty", "missing-fit"]:
+                attached = scenario in ["existing", "attached-empty", "missing-fit"]
+                if attached:
                     self.put("sys/class/ubi/ubi0/mtd_num", "2\n")
+                self.stub('ubinfo', f'exit {0 if scenario == "existing" else 1}\n')
                 if scenario == "missing-fit":
                     self.put("sys/class/ubi/ubi0_2/name", "factory\n")
                 self.put("calls", "")
@@ -150,9 +158,10 @@ if [ "$2" = -s ]; then cat > "$1"; else cp "$2" "$1"; fi
                 self.assertIn("stage=reboot", p.stdout)
                 self.assertIn("reboot", self.calls)
                 self.assertIn("Sync complete", p.stdout)
+                self.assertEqual("Existing UBI layout detected" in p.stdout, scenario == "existing")
                 self.assertIn("ubiformat /dev/mtd2 -y", self.calls)
                 self.assertIn("ubiupdatevol /dev/ubi0_4 -s", self.calls)
-                self.assertEqual("ubidetach" in self.calls, scenario in ["attached-empty", "missing-fit"])
+                self.assertEqual("ubidetach" in self.calls, attached)
                 image = self.root / f"installer/{SYSTEM}-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb"
                 self.assertEqual((self.root / "dev/ubi0_4").read_bytes(), image.read_bytes())
                 self.assertEqual((self.root / "sys/class/ubi/ubi0_4/name").read_text().strip(), "fit")
@@ -171,16 +180,16 @@ if [ "$2" = -s ]; then cat > "$1"; else cp "$2" "$1"; fi
         self.assertIn('User aborted', p.stdout)
         self.assertEqual(self.calls, '')
         cases = (
-            ('common', None, 'common.sh'),
-            ('fit', b'broken() {\n', 'fit.sh'),
-            ('nand', b'return 7\n', 'exit=7'),
-            ('nand', b'nand_upgrade_fit() { :; }\n', 'nand_find_volume'),
-            ('nand', b'nand_find_volume() { :; }\n', 'nand_upgrade_fit'),
+            ('lib/functions.sh', None, 'functions.sh'),
+            ('lib/upgrade/common.sh', None, 'common.sh'),
+            ('lib/upgrade/common.sh', b'broken() {\n', 'common.sh'),
+            ('lib/upgrade/nand.sh', b'return 7\n', 'exit=7'),
+            ('lib/upgrade/nand.sh', b'nand_upgrade_fit() { :; }\n', 'nand_find_volume'),
+            ('lib/upgrade/nand.sh', b'nand_find_volume() { :; }\n', 'nand_upgrade_fit'),
         )
-        for helper, replacement, diagnostic in cases:
-            with self.subTest(helper=helper, diagnostic=diagnostic):
+        for path, replacement, diagnostic in cases:
+            with self.subTest(path=path, diagnostic=diagnostic):
                 self.real_upgrade_helpers()
-                path = f'lib/upgrade/{helper}.sh'
                 if replacement is None:
                     (self.root / path).unlink()
                 else:
@@ -388,6 +397,64 @@ exec /bin/busybox dd "$@"
                 self.assertIn("If calibration data is damaged", p.stdout)
                 self.assertIn("original backup from this device", p.stdout)
                 self.assertNotIn("Factory data could not be validated.", p.stdout)
+
+    def test_factory_ecc_snapshot_rejects_unreadable_or_malformed_counter(self):
+        self.stub('hexdump', 'echo probe >> /vendor-reads\nexec /bin/busybox hexdump "$@"\n')
+        for when in ('before', 'after'):
+            for value in (None, '', '-1\n', ' 4\n', '04\n', '4', '4\n\n', '4\n5\n', '4\0\n'):
+                with self.subTest(when=when, value=value):
+                    self.put('calls', '')
+                    self.put('vendor-reads', '')
+                    (self.root / 'installer/factory.bin').unlink(missing_ok=True)
+                    self.put(VENDOR_ECC, '4\n')
+                    if when == 'before':
+                        if value is None:
+                            (self.root / VENDOR_ECC).unlink()
+                        else:
+                            self.put(VENDOR_ECC, value)
+                    if value is not None:
+                        self.put('next-ecc', value)
+                    corrupt = f'rm /{VENDOR_ECC}' if value is None else f'cp /next-ecc /{VENDOR_ECC}'
+                    self.stub('dd', f'''if [ "$1" = if=/dev/mtd0 ] && [ "$2" = of=/tmp/factory-build/dsd.bin ]; then
+  /bin/busybox dd "$@" || exit $?
+  {corrupt if when == 'after' else ':'}
+  exit 0
+fi
+exec /bin/busybox dd "$@"
+''')
+                    result = self.run_installer()
+                    counter = self.root / VENDOR_ECC
+                    self.assertEqual(counter.read_text() if counter.exists() else None, value, result.stdout)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn('stage=read factory data', result.stdout)
+                    self.assertIn('mtd0/ecc_failures', result.stdout)
+                    self.assertEqual(self.calls, '', result.stdout)
+                    self.assertFalse((self.root / 'installer/factory.bin').exists())
+                    self.assertEqual((self.root / 'vendor-reads').read_text(), 'probe\n' if when == 'after' else '')
+
+    def test_factory_ecc_changes_stop_even_when_vendor_reads_succeed(self):
+        for read, count in (('probe', 5), ('eeprom', 5), ('dsd', 5), ('dsd', 0)):
+            with self.subTest(read=read, count=count):
+                self.put(VENDOR_ECC, '4\n')
+                self.put('calls', '')
+                (self.root / 'installer/factory.bin').unlink(missing_ok=True)
+                self.stub('hexdump', f'''/bin/busybox hexdump "$@" || exit $?
+if [ "{read}" = probe ] && [ "$2" = -s ]; then echo {count} > /{VENDOR_ECC}; fi
+''')
+                self.stub('dd', f'''/bin/busybox dd "$@" || exit $?
+case " {read} $* " in
+  *" eeprom if=/dev/mtd0 "*" skip={0x405000} "*|*" dsd if=/dev/mtd0 "*" skip={0x400000} "*)
+    echo {count} > /{VENDOR_ECC};;
+esac
+''')
+                result = self.run_installer()
+                self.assertEqual((self.root / VENDOR_ECC).read_text(), f'{count}\n', result.stdout)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn('stage=read factory data', result.stdout)
+                self.assertIn('mtd0/ecc_failures changed', result.stdout)
+                self.assertIn('original backup from this device', result.stdout)
+                self.assertEqual(self.calls, '', result.stdout)
+                self.assertFalse((self.root / 'installer/factory.bin').exists())
 
     def test_probe_io_error_is_not_a_magic_miss_and_does_not_skip(self):
         with (self.root / "dev/mtd0").open("r+b") as f:

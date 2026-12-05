@@ -42,17 +42,23 @@ class ProfileConfigurationTests(unittest.TestCase):
 
     def test_keep_requested_crypto_and_wireless_features(self):
         lines = set(PROFILE.read_text().splitlines())
-        for symbol in ('LIBCURL_MBEDTLS', 'OPENSSL_ENGINE', 'OPENSSL_WITH_DEPRECATED',
+        for symbol in ('OPENSSL_ENGINE', 'OPENSSL_WITH_DEPRECATED',
                        'OPENSSL_WITH_IDEA', 'OPENSSL_WITH_MDC2', 'OPENSSL_WITH_SEED',
-                       'OPENSSL_WITH_WHIRLPOOL', 'PACKAGE_libopenssl-legacy',
-                       'PACKAGE_apk-openssl', 'PACKAGE_wpad-openssl'):
+                       'OPENSSL_WITH_WHIRLPOOL'):
             self.assertIn('CONFIG_' + symbol + '=y', lines)
-        # OpenWrt's defaults can otherwise select apk-mbedtls=m and replace
-        # full wpad-openssl=y with wpad-basic-mbedtls=y. Keep these exclusions.
-        system = json.loads((ROOT / 'user/default/build.json').read_text())['system']
+        for symbol in ('BUSYBOX_CUSTOM', 'BUSYBOX_CONFIG_DEVMEM', 'KERNEL_DEVMEM',
+                       'PACKAGE_libopenssl-legacy'):
+            self.assertNotIn('CONFIG_' + symbol + '=y', lines)
+        system = json.loads((PROFILE.parent / 'build.json').read_text())['system']
         if system == 'openwrt':
-            for package in ('apk-mbedtls', 'wpad-basic-mbedtls'):
-                self.assertIn(f'# CONFIG_PACKAGE_{package} is not set', lines)
+            self.assertNotIn('CONFIG_PACKAGE_apk-openssl=y', lines)
+            self.assertNotIn('# CONFIG_PACKAGE_apk-mbedtls is not set', lines)
+            self.assertNotIn('CONFIG_PACKAGE_wpad-openssl=y', lines)
+            self.assertIn('# CONFIG_PACKAGE_wpad-basic-mbedtls is not set', lines)
+            self.assertIn('CONFIG_PACKAGE_wpad-mbedtls=y', lines)
+        else:
+            self.assertNotIn('CONFIG_LIBCURL_MBEDTLS=y', lines)
+            self.assertIn('CONFIG_PACKAGE_wpad-openssl=y', lines)
         self.assertIn('# CONFIG_SIGN_EACH_PACKAGE is not set', lines)
         self.assertIn('CONFIG_TARGET_ROOTFS_INITRAMFS=y', lines)
 

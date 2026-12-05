@@ -27,19 +27,28 @@ def _native_profile(config, targets, distro):
         for package in ('luci-app-' + app, 'luci-i18n-' + app + '-zh-cn'):
             if lines.count('CONFIG_PACKAGE_' + package + '=y') != 1:
                 raise ValueError('missing/duplicate required application: ' + package)
-    dependencies = ['curl', 'etherwake', 'ttyd', 'wpad-openssl',
+    dependencies = ['curl', 'etherwake', 'ttyd',
                     'kmod-nft-tproxy', 'kmod-tun', 'kmod-inet-diag', 'kmod-netlink-diag']
     if distro == 'immortalwrt':
-        dependencies += ['kmod-crypto-hw-eip93', 'kmod-crypto-cbc']
+        dependencies += ['apk-openssl', 'wpad-openssl', 'kmod-crypto-hw-eip93', 'kmod-crypto-cbc']
+        curl_tls = 'OPENSSL'
+    else:
+        dependencies += ['apk-mbedtls', 'wpad-mbedtls']
+        curl_tls = 'MBEDTLS'
     for package in dependencies:
         symbol = 'CONFIG_PACKAGE_' + package
         selections = [line for line in lines if line.startswith(symbol + '=')
                       or line == '# ' + symbol + ' is not set']
         if selections != [symbol + '=y']:
             raise ValueError('missing/duplicate required dependency: ' + package)
+    if lines.count(f'CONFIG_LIBCURL_{curl_tls}=y') != 1:
+        raise ValueError('unexpected libcurl TLS backend: expected ' + curl_tls)
     for package in ('usteer', 'luci-app-usteer', 'luci-i18n-usteer-zh-cn'):
         if any('CONFIG_PACKAGE_' + package + '=' + state in lines for state in ('y', 'm')):
             raise ValueError('Forbidden package: ' + package)
+    for symbol in ('CONFIG_KERNEL_DEVMEM', 'CONFIG_BUSYBOX_CONFIG_DEVMEM'):
+        if symbol + '=y' in lines:
+            raise ValueError('Forbidden option: ' + symbol)
     devices = [line for line in lines if re.match(r'CONFIG_TARGET_.*_DEVICE_.*=[ym]$', line)]
     if devices != [f'CONFIG_TARGET_airoha_an7581_DEVICE_{DEVICE}=y']:
         raise ValueError('final.config must select exactly the W1700K UBI device')

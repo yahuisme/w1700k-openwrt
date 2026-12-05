@@ -32,10 +32,16 @@ for app in ('airoha-fancontrol', 'airoha-flowsense', 'airoha-npu', 'wifi7', 'wol
 
 
 CONFIG += ''.join(f'CONFIG_PACKAGE_{pkg}=y\n' for pkg in (
-    'curl', 'etherwake', 'ttyd', 'wpad-openssl', 'kmod-nft-tproxy', 'kmod-tun', 'kmod-inet-diag',
+    'curl', 'etherwake', 'ttyd', 'kmod-nft-tproxy', 'kmod-tun', 'kmod-inet-diag',
     'kmod-netlink-diag'))
 if MATRIX['system'] == 'immortalwrt':
+    APK, WPAD = 'apk-openssl', 'wpad-openssl'
+    CURL_TLS = 'OPENSSL'
     CONFIG += 'CONFIG_PACKAGE_kmod-crypto-hw-eip93=y\nCONFIG_PACKAGE_kmod-crypto-cbc=y\n'
+else:
+    APK, WPAD = 'apk-mbedtls', 'wpad-mbedtls'
+    CURL_TLS = 'MBEDTLS'
+CONFIG += f'CONFIG_PACKAGE_{APK}=y\nCONFIG_PACKAGE_{WPAD}=y\nCONFIG_LIBCURL_{CURL_TLS}=y\n'
 
 
 class ReleaseTests(unittest.TestCase):
@@ -109,7 +115,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_required_dependencies_are_enforced_at_formal_and_stage_gates(self):
         from scripts.validate_firmware import validate, finalize
-        packages = ('curl', 'kmod-nft-tproxy', 'kmod-tun', 'kmod-inet-diag', 'kmod-netlink-diag')
+        packages = ('curl', APK, WPAD, 'kmod-nft-tproxy', 'kmod-tun', 'kmod-inet-diag', 'kmod-netlink-diag')
         for package in packages:
             symbol = 'CONFIG_PACKAGE_' + package
             selected = symbol + '=y\n'
@@ -144,7 +150,7 @@ class ReleaseTests(unittest.TestCase):
                         self.assertFalse((base / 'firmware').exists())
 
     def test_required_user_packages_cannot_be_omitted(self):
-        packages = ['etherwake', 'ttyd', 'wpad-openssl']
+        packages = ['etherwake', 'ttyd']
         packages += [pkg for app in ('wol', 'ttyd')
                      for pkg in ('luci-app-' + app, 'luci-i18n-' + app + '-zh-cn')]
         for package in packages:
@@ -156,6 +162,24 @@ class ReleaseTests(unittest.TestCase):
                 result = self.stage(base)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(package, result.stderr)
+
+    def test_rejects_legacy_device_and_tls_overrides(self):
+        wrong_tls = 'MBEDTLS' if CURL_TLS == 'OPENSSL' else 'OPENSSL'
+        cases = (
+            (CONFIG + 'CONFIG_KERNEL_DEVMEM=y\n', 'Forbidden option: CONFIG_KERNEL_DEVMEM'),
+            (CONFIG + 'CONFIG_BUSYBOX_CONFIG_DEVMEM=y\n', 'Forbidden option: CONFIG_BUSYBOX_CONFIG_DEVMEM'),
+            (CONFIG.replace(f'CONFIG_LIBCURL_{CURL_TLS}=y', f'CONFIG_LIBCURL_{wrong_tls}=y'),
+             f'unexpected libcurl TLS backend: expected {CURL_TLS}'),
+        )
+        for config, diagnostic in cases:
+            with self.subTest(diagnostic=diagnostic), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                self.fixture(base)
+                (base / '.config').write_text(config)
+                result = self.stage(base)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertFalse((base / 'firmware').exists())
 
     def test_release_notes_link_to_current_default_settings(self):
         with tempfile.TemporaryDirectory() as tmp:

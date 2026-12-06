@@ -4,7 +4,6 @@ Requires root, busybox and its dynamic libraries; never exposes host /dev or
 /sys. Hardware commands, sync, reboot and sleep are scripts, not applets.
 """
 import hashlib
-import json
 import os
 from pathlib import Path
 import shutil
@@ -13,7 +12,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-SYSTEM = json.loads((ROOT / 'user/default/build.json').read_text())['system']
+SYSTEM = 'immortalwrt'
 VENDOR_ECC = 'sys/class/mtd/mtd0/ecc_failures'
 
 

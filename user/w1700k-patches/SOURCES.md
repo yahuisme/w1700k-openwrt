@@ -1,6 +1,6 @@
 # W1700K 补丁说明与来源
 
-本目录的补丁随 W1700K 固件仓库版本维护，供 OpenWrt main 和 ImmortalWrt master 共用。LuCI 应用仍从 [packages](https://github.com/yahuisme/packages) 获取。
+本目录的补丁随 W1700K 固件仓库版本维护，用于 ImmortalWrt master。LuCI 应用仍从 [packages](https://github.com/yahuisme/packages) 获取。
 
 ## 补丁清单
 
@@ -17,8 +17,8 @@
 | `tree/package/kernel/mt76/patches/918-*`、`919-*` | STA 移除及 PHY 注销时清理分段 A-MSDU 暂存 | 原样配套回移正式 mt76 [6a2f145](https://github.com/openwrt/mt76/commit/6a2f14547f724e6c4f882cfb44e81f04e6e82357) / [9a52272](https://github.com/openwrt/mt76/commit/9a5227284c5ab94788eb41c2f1474e4111cc9708)，作者 Eason Lai |
 | `tree/target/linux/airoha/patches-6.18/925-*` | 写完命令字段后再通知 NPU | 仅回移 [OpenWrt #26812 第一提交](https://github.com/openwrt/openwrt/pull/26812/commits/49661833555b360e024950cf0a1466f0cd027cd5)，不增加重试或修改超时 |
 | `patches/004-*` | 旧版原生 `609-02` reset 的两处分支初始化 | 适配 [OpenWrt #26755](https://github.com/openwrt/openwrt/pull/26755)，仅修改两处赋值。使用 [OpenWrt 新版原生时钟补丁组](https://github.com/openwrt/openwrt/commit/583e7f00049e05ea42c087a5a2d23baf775042e8) 时不重复应用 |
-| `patches/005-*` | EIP93 原生软件包依赖 CBC provider | 适配 [OpenWrt #26863](https://github.com/openwrt/openwrt/pull/26863) head `a6f51b8ce24e12275bf578a98df4685c0fb2862e`；仅加 `+kmod-crypto-cbc`，不在 OpenWrt 自动选择 EIP93 |
-| `patches/610-*` | CN/US 功率与频段定制，也调整部分频段的 DFS、室内使用和 `NO-IR` 标记 | 包含 [A] 的 US 高频段及 6 GHz 设置；两版补丁处理后的 `db.txt` 一致，不代表当地法规许可或实测输出 |
+| `patches/005-*` | EIP93 原生软件包依赖 CBC provider | 适配 [OpenWrt #26863](https://github.com/openwrt/openwrt/pull/26863) head `a6f51b8ce24e12275bf578a98df4685c0fb2862e`；仅加 `+kmod-crypto-cbc` |
+| `patches/610-*` | CN/US 功率与频段定制，也调整部分频段的 DFS、室内使用和 `NO-IR` 标记 | 包含 [A] 的 US 高频段及 6 GHz 设置；沿用集中维护后的补丁，保持原 ImmortalWrt `db.txt`，不代表当地法规许可或实测输出 |
 | `tree/package/network/utils/iwinfo/patches/998-*` | 按目标 radio 选择接口与创建临时扫描接口 | 本项目扩展官方 multi-radio 实现，使用 UCI radio 索引及原生接口 radio mask |
 | `tree/package/network/utils/iwinfo/patches/999-*` | 按当前频率展示功率列表；频率未知时不回退到其他频段 | [A]/[B]，作者 Yanghan Ye，本项目移除不可靠的回退 |
 | `tree/package/system/procd/patches/001-*` | watchdog 超时协商后约束喂狗周期 | 本项目修复；沿用官方 ioctl 路径，仅修改 setter 及 last-confirmed 状态 |
@@ -26,7 +26,7 @@
 | `patches/921-*` | 小数 dBm 截断为整数后转换成 `iw` 接受的 mBm 参数 | 原样回移 [cf4cc7b](https://github.com/openwrt/openwrt/commit/cf4cc7b5492a1b4e8b3df9a3377cebfb1e80d1f3)，先于 `920` 应用，保留固定零和自动功率的区别 |
 | `patches/998-*` | single-wiphy 多射频信道分析适配 | 作者 Gilly1970；沿用原生 radio scan/info（扫描沿用 `nobatch`），校验本机频率、清理失效缓存并限定 tab 频段，保留停用 AP 扫描；宽信道主信道线只挂在对应的 SVG 组内，随组移除 |
 | `patches/110-*` | 修复 libwebsockets 5.1 下 ttyd 启动即退出 | 回移植 [ttyd #1589](https://github.com/tsl0922/ttyd/pull/1589)，保留官方绑定、认证与日志配置 |
-| `patches/003-*` | 风扇初始化仅操作识别到的 NCT7802，写入失败时尝试恢复自动控制 | 回移植 [OpenWrt #26929](https://github.com/openwrt/openwrt/pull/26929)，保留两版各自的机型分支和官方曲线 |
+| `patches/003-*` | 风扇初始化仅操作识别到的 NCT7802，写入失败时尝试恢复自动控制 | 回移植 [OpenWrt #26929](https://github.com/openwrt/openwrt/pull/26929)，保留原生机型分支和官方曲线 |
 
 ### 来源
 
@@ -40,14 +40,14 @@
 ## 应用方式
 
 - `002`、`003`、`004`（仅旧版）、`005`、`921` → `920`：在固件源码根目录应用。`004` 修正原生内核补丁，`005` 独立校验并修正 EIP93 软件包依赖。新版时钟补丁组和旧版 `609-02` 只能二选一，未知来源停止构建。平台 `925` 接在原生 coherent mailbox `924` 后。
-- mt76 保留 `0936617dc529ff9da0385221d3fa6de732231177`，不整体更新 master。默认 caller 校验源码版本、哈希和各自官方前置补丁；来源漂移或新增 ID 冲突时停止，先检查上游是否已包含修复。
-- ImmortalWrt profile 显式预装 `kmod-crypto-cbc`，正式 final.config、设备 manifest 和 staging 门同时要求 EIP93/CBC；OpenWrt profile 不增这两个包。
-- `610`：复制到 wireless-regdb 补丁目录，在官方 `500` 后应用；ImmortalWrt 仅移除被覆盖的 `600-custom-change-txpower-and-dfs.patch`。
+- mt76 保留 `0936617dc529ff9da0385221d3fa6de732231177`，不整体更新 master。`user/default/custom.sh` 校验源码版本、哈希和官方前置补丁；来源漂移或新增 ID 冲突时停止，先检查上游是否已包含修复。
+- `user/default` 显式预装 `kmod-crypto-hw-eip93` 和 `kmod-crypto-cbc`；正式 final.config、设备 manifest 和 staging 校验均要求这两个包。
+- `610`：复制到 wireless-regdb 补丁目录，在官方 `500` 后应用；仅移除被覆盖的 `600-custom-change-txpower-and-dfs.patch`。
 - `998`：复制到 LuCI 的 luci-mod-status 补丁目录，由 LuCI 构建流程应用。
 - `110`：复制到 ttyd 软件包补丁目录，在官方日志补丁后应用。
-  本地回移标作 `1.7.7-r2`，以便 APK 区分原版 `r1`。上游修订变化时，需分别核对两套 feed 是否已吸收修复，并验证 APK 版本顺序。
+  本地回移标作 `1.7.7-r2`，以便 APK 区分原版 `r1`。上游修订变化时，核对当前 feed 是否已吸收修复，并验证 APK 版本顺序。
 - `tree/`：按源码目录结构复制，由内核与软件包构建流程应用。
-- ImmortalWrt 单独替换官方 firewall4 FullCone 补丁：仅有相关设置时才探测；探测失败或区域配置了源/目的地址限制时使用普通 masquerade，保留原生自动 helper 规则，不改 UCI 设置或默认值。
+- [`user/default/firewall4-fullcone.patch`](../default/firewall4-fullcone.patch) 刷新 ImmortalWrt 原生 FullCone 补丁：仅有相关设置时才探测；探测失败或区域配置了源/目的地址限制时使用普通 masquerade，保留原生自动 helper 规则，不改 UCI 设置或默认值。
 
 ## 多射频扫描
 
@@ -65,8 +65,8 @@
 
 官方优先，保留必要修复与既定定制；官方吸收后验证移除。必要补丁缺失或应用失败即停止构建。
 
-不保留原 `912` MCU 统计改造：没有 W1700K 实测收益，恢复官方统计路径；`911`、`913`、`914` 不依赖它，分别保留功率刷新、TX-free 边界/收尾及 RRO 缓冲区归还修复。两系统官方前置补丁加 `911 → 913 → 914 → 915 → 916 → 917 → 918 → 919` 在固定 mt76 源码上按序应用。
+不保留原 `912` MCU 统计改造：没有 W1700K 实测收益，恢复官方统计路径；`911`、`913`、`914` 不依赖它，分别保留功率刷新、TX-free 边界/收尾及 RRO 缓冲区归还修复。先应用官方前置补丁，再按 `911 → 913 → 914 → 915 → 916 → 917 → 918 → 919` 的顺序应用本地补丁。
 
 watchdog 默认 `30 → 28` 已能通过官方 `GETTIMEOUT` 回读，不再读取 sysfs 或增加 500ms 喂狗。保留的是组合请求先设置 frequency、后协商 timeout 时的周期一致性修复，含 pending timer 重排、stopped/offline 行为及双 ioctl 失败时的 last-confirmed 上界。不支持一秒超时的次秒喂狗；不据源码契约宣称所有机型或硬件均已验收。
 
-[迁移与 regdb 校验](tests/README.md)
+[补丁回归测试](tests/README.md)

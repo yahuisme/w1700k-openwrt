@@ -178,7 +178,10 @@ class HelperTests(unittest.TestCase):
                         self.assertEqual(self.snapshot()['entries'], inventory)
 
     def test_all_tiers_at_caps_reject_every_replacement(self):
-        entries = [entry(i, prefix + 'old', size)
+        # Keep a full hard-budget inventory but no current-ref TC seed, so
+        # rolling admission reaches the hard limit rather than the reserve.
+        entries = [entry(i, prefix + 'old', size,
+                         'refs/heads/other' if prefix == TC else REF)
                    for i, (prefix, size) in enumerate(h.SLOTS.items(), 1)]
         for prefix, size in h.SLOTS.items():
             with self.subTest(prefix=prefix):
@@ -242,7 +245,7 @@ class HelperTests(unittest.TestCase):
         self.assertGreater(sum(h.SLOTS.values()) +
                            h.SLOTS[CC] + h.HEADROOM, h.BUDGET)
         self.assertFalse(self.admit(h.SLOTS[CC]))
-        self.assertIn('repository budget exceeded', self.log)
+        self.assertIn('toolchain replacement reserve', self.log)
         self.assertFalse(self.deletes())
         self.assertEqual(self.snapshot()['entries'], entries)
 
@@ -260,15 +263,17 @@ class HelperTests(unittest.TestCase):
                 with self.subTest(warm=bool(entries), prefix=prefix):
                     self.reset(entries)
                     self.assertTrue(self.admit(size, prefix), self.log)
-        # Per-tier maxima are not a promise of simultaneous population.
-        # Admission includes every wrapper and declines before overcommitting.
+        # After saving a full-size toolchain and compiler cache, a full-size
+        # download cache would consume the next toolchain's replacement room.
         entries = []
         for prefix, size in h.SLOTS.items():
             self.reset(entries)
-            fits = sum(e['size_in_bytes'] for e in entries) + size + h.HEADROOM <= h.BUDGET
+            fits = prefix != DL
             self.assertEqual(self.admit(size, prefix), fits, self.log)
             if fits:
                 entries.append(entry(len(entries)+1, prefix+'new', size+h.HEADROOM))
+            else:
+                self.assertIn('toolchain replacement reserve', self.log)
             self.assertEqual(self.deletes(), [])
         self.assertLessEqual(sum(e['size_in_bytes'] for e in entries), h.BUDGET)
 

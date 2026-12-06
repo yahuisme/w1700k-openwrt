@@ -1,6 +1,5 @@
 """Keep profile intent without obsolete symbols or inert negative records."""
 from pathlib import Path
-import json
 import os
 import re
 import subprocess
@@ -13,23 +12,14 @@ USTEER = ('usteer', 'luci-app-usteer', 'luci-i18n-usteer-zh-cn')
 
 
 class ProfileConfigurationTests(unittest.TestCase):
-    def test_curl_is_explicitly_preinstalled_for_both_distributions(self):
-        for profile in ('default', 'immortalwrt'):
-            with self.subTest(profile=profile):
-                lines = (ROOT / 'user' / profile / 'config.diff').read_text().splitlines()
-                entries = [line for line in lines if line.startswith('CONFIG_PACKAGE_curl=')
-                           or line == '# CONFIG_PACKAGE_curl is not set']
-                self.assertEqual(entries, ['CONFIG_PACKAGE_curl=y'])
-
-    def test_network_support_modules_are_builtin_for_both_distributions(self):
-        for profile in ('default', 'immortalwrt'):
-            lines = (ROOT / 'user' / profile / 'config.diff').read_text().splitlines()
-            for package in ('kmod-inet-diag', 'kmod-netlink-diag', 'kmod-nft-tproxy', 'kmod-tun'):
-                with self.subTest(profile=profile, package=package):
-                    entries = [line for line in lines
-                               if line.startswith(f'CONFIG_PACKAGE_{package}=') or
-                               line == f'# CONFIG_PACKAGE_{package} is not set']
-                    self.assertEqual(entries, [f'CONFIG_PACKAGE_{package}=y'])
+    def test_curl_and_network_support_modules_are_explicitly_preinstalled(self):
+        lines = PROFILE.read_text().splitlines()
+        for package in ('curl', 'kmod-inet-diag', 'kmod-netlink-diag', 'kmod-nft-tproxy', 'kmod-tun'):
+            with self.subTest(package=package):
+                entries = [line for line in lines
+                           if line.startswith(f'CONFIG_PACKAGE_{package}=') or
+                           line == f'# CONFIG_PACKAGE_{package} is not set']
+                self.assertEqual(entries, [f'CONFIG_PACKAGE_{package}=y'])
 
     def test_no_obsolete_or_ineffective_profile_entries(self):
         symbols = set(re.findall(r'^(?:# )?CONFIG_([^= ]+)', PROFILE.read_text(), re.M))
@@ -49,16 +39,8 @@ class ProfileConfigurationTests(unittest.TestCase):
         for symbol in ('BUSYBOX_CUSTOM', 'BUSYBOX_CONFIG_DEVMEM', 'KERNEL_DEVMEM',
                        'PACKAGE_libopenssl-legacy'):
             self.assertNotIn('CONFIG_' + symbol + '=y', lines)
-        system = json.loads((PROFILE.parent / 'build.json').read_text())['system']
-        if system == 'openwrt':
-            self.assertNotIn('CONFIG_PACKAGE_apk-openssl=y', lines)
-            self.assertNotIn('# CONFIG_PACKAGE_apk-mbedtls is not set', lines)
-            self.assertNotIn('CONFIG_PACKAGE_wpad-openssl=y', lines)
-            self.assertIn('# CONFIG_PACKAGE_wpad-basic-mbedtls is not set', lines)
-            self.assertIn('CONFIG_PACKAGE_wpad-mbedtls=y', lines)
-        else:
-            self.assertNotIn('CONFIG_LIBCURL_MBEDTLS=y', lines)
-            self.assertIn('CONFIG_PACKAGE_wpad-openssl=y', lines)
+        self.assertNotIn('CONFIG_LIBCURL_MBEDTLS=y', lines)
+        self.assertIn('CONFIG_PACKAGE_wpad-openssl=y', lines)
         self.assertIn('# CONFIG_SIGN_EACH_PACKAGE is not set', lines)
         self.assertIn('CONFIG_TARGET_ROOTFS_INITRAMFS=y', lines)
 

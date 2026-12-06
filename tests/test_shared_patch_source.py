@@ -1,5 +1,4 @@
 """Run the complete customization script using exact sources and local clone boundaries."""
-import json
 import os
 from pathlib import Path
 import shutil
@@ -7,7 +6,6 @@ import subprocess
 import tempfile
 import unittest
 from patch_source import PATCHES
-from scripts.select_distribution import select
 from test_device_runtime import FLASH_RUN, node
 from test_ttyd_compat import PAYLOAD, SOURCE_HASH
 
@@ -87,11 +85,8 @@ echo() { if [ "$*" = 2 ] && [ "$RESTORE" = no ]; then return 1; fi; command echo
                 recipe = base / 'recipe'
                 shutil.copytree(ROOT / 'user', recipe / 'user')
                 shutil.copytree(ROOT / 'installer', recipe / 'installer')
-                if distro := os.environ.get('TXPOWER_DISTRO'):
-                    select(distro, recipe)
                 user = recipe / 'user'
                 profile = user / 'default'
-                distro = json.loads((profile / 'build.json').read_text())['system']
                 local_patches = user / PATCHES.name
                 if kind == 'missing':
                     assert broken is not None
@@ -142,9 +137,8 @@ echo() { if [ "$*" = 2 ] && [ "$RESTORE" = no ]; then return 1; fi; command echo
                                   'package/network/config/firewall4/patches'):
                     if (source / directory).is_dir():
                         shutil.copytree(source / directory, work / directory)
-                if distro == 'immortalwrt':
-                    recipe_path = 'package/network/config/firewall4/Makefile'
-                    shutil.copyfile(source / recipe_path, work / recipe_path)
+                recipe_path = 'package/network/config/firewall4/Makefile'
+                shutil.copyfile(source / recipe_path, work / recipe_path)
                 # Source overlays use a directory copy: missing an individual
                 # required patch must not silently omit that behavior.
                 stub = '''git() {
@@ -210,12 +204,11 @@ export -f git python3
                     self.assertIn("'fixed ' + int(config.txpower) * 100",
                                   (work / 'package/network/config/wifi-scripts/files-ucode/lib/netifd/wireless/mac80211.sh').read_text())
                     self.assertIn('123'.zfill(40), (work / '.custom-revisions.tsv').read_text())
-                    if distro == 'immortalwrt':
-                        fw4 = work / 'package/network/config/firewall4/patches/001-firewall4-add-support-for-fullcone-nat.patch'
-                        self.assertEqual(fw4.read_bytes(), (user / 'immortalwrt/firewall4-fullcone.patch').read_bytes())
-                        removed = 'package/firmware/wireless-regdb/patches/600-custom-change-txpower-and-dfs.patch'
-                        self.assertTrue((source / removed).is_file())
-                        self.assertFalse((work / removed).exists())
+                    fw4 = work / 'package/network/config/firewall4/patches/001-firewall4-add-support-for-fullcone-nat.patch'
+                    self.assertEqual(fw4.read_bytes(), (profile / 'firewall4-fullcone.patch').read_bytes())
+                    removed = 'package/firmware/wireless-regdb/patches/600-custom-change-txpower-and-dfs.patch'
+                    self.assertTrue((source / removed).is_file())
+                    self.assertFalse((work / removed).exists())
                 else:
                     self.assertIn('ERROR: Required patch missing or empty: ' + str(broken), result.stderr)
                     self.assertEqual(protected_files(), before)

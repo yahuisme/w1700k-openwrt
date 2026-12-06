@@ -14,7 +14,7 @@ def load(profile=None):
     if not (profile / 'build.json').is_file() and os.environ.get('DK_PROFILE'):
         profile = Path(os.environ['DK_PROFILE'])
     data = json.loads((profile / 'build.json').read_text())
-    if data['system'] not in ('openwrt', 'immortalwrt') or data['device'] not in ('W1700K', 'MX4200'):
+    if (data['system'], data['device']) != ('immortalwrt', 'W1700K'):
         raise ValueError('unsupported build system/device')
     if not re.fullmatch(r'[a-z0-9_]+/[a-z0-9_]+', data['target']):
         raise ValueError('invalid target')

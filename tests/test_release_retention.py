@@ -7,11 +7,12 @@ import subprocess
 import tempfile
 import unittest
 
+from scripts.release_retention import select
 from test_cache_workflow import step, ROOT, MATRIX
 from record_fixture import staged_images, acceptance, DRAFT_API, DRAFT_URL, DISCOVER_DRAFT, CURRENT_ID, API, PUBLIC
 
 BLOCK = step('Publish firmware and prune releases')['run']
-PREFIX = f"W1700K-{MATRIX['title']}-"
+PREFIX = 'W1700K-ImmortalWrt-'
 CURRENT = PREFIX + 'r8-26.01.03_08.00.00'
 OLD = PREFIX + 'r999999-26.01.01_08.00.00'
 PREVIOUS = PREFIX + 'r7-26.01.02_08.00.00'
@@ -469,12 +470,10 @@ class RetentionTests(unittest.TestCase):
             'W1700K-ubi2_oc-r9-26.01.01_08.00.00', 'W1700K-ubi2-OC_26.01.01-08.00.00_r1', 'W1700K-ubi2_OC-r9-26.01.01_08.00.00',
             PREFIX[:-1] + '-OC_26.01.01-08.00.00_r1', PREFIX[:-1] + '-OC-r9-26.01.01_08.00.00',
             'W1700K-OC-Immortalwrt_old',
-            'W1700K-ImmortalWrt_old' if 'OpenWrt' in PREFIX else 'W1700K-OpenWrt_old',
-            'W1700K-ImmortalWrt-r123-current' if MATRIX['system'] == 'openwrt' else 'W1700K-OpenWrt-r123-current',
-            'W1700K-ImmortalWrt-r122-26.01.01_08.00.00' if MATRIX['system'] == 'openwrt' else 'W1700K-OpenWrt-r122-26.01.01_08.00.00'))]
-        if MATRIX['system'] == 'immortalwrt':
-            protected += [release('W1700K-ubi2_26.01.01-08.00.00_r1', 1, id=60),
-                          release('W1700K-ubi2-r1-26.01.01_08.00.00', 1, id=61)]
+            'W1700K-OpenWrt_26.01.01-08.00.00_r1',
+            'W1700K-OpenWrt-r122-26.01.01_08.00.00',
+            'W1700K-OpenWrt-OC-r9-26.01.01_08.00.00',
+            'W1700K-ubi2_26.01.01-08.00.00_r1', 'W1700K-ubi2-r1-26.01.01_08.00.00'))]
         draft = release(PREFIX + 'r14-26.01.01_08.00.00', 1, id=21)
         draft['draft'] = True
         pre = release(PREFIX + 'r15-26.01.01_08.00.00', 1, id=22)
@@ -484,10 +483,15 @@ class RetentionTests(unittest.TestCase):
 
     def test_legacy_standard_forms_still_pruned(self):
         tags = [PREFIX[:-1] + '_26.01.01-08.00.00_r1', PREFIX + 'r2-26.01.01-08.00.00']
-        if MATRIX['system'] == 'openwrt':
-            tags += ['W1700K-ubi2_26.01.01-08.00.00_r1', 'W1700K-ubi2-r1-26.01.01_08.00.00']
         self.replay([[release(CURRENT, 3)] + [release(tag, 1, id=i + 10) for i, tag in enumerate(tags)]],
                     range(10, 10 + len(tags)))
+
+    def test_retired_openwrt_is_not_an_allowed_retention_target(self):
+        current = 'W1700K-OpenWrt-r8-26.01.03_08.00.00'
+        older = 'W1700K-ubi2_26.01.01-08.00.00_r1'
+        pages = [[release(current, 3), release(older, 1)]]
+        with self.assertRaisesRegex(ValueError, 'unsupported distribution: openwrt'):
+            select(pages, 'openwrt', current, 3)
 
     def test_preserves_newer_build_or_publication(self):
         self.replay([[release(NEWER, 1, id=10), release(PREVIOUS, 4),

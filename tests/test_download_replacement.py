@@ -48,10 +48,10 @@ class DownloadReplacementTests(unittest.TestCase):
                     self.assertEqual(self.snapshot()['reads'], 2 if steady else 1)
 
     def test_only_minimum_same_branch_download_ids_are_deleted(self):
-        protected = [entry(1, TC+'seed', 2_000_000_000), entry(2, CC+'seed', 2_000_000_000),
+        protected = [entry(1, TC+'seed', 1_400_000_000), entry(2, CC+'seed', 2_600_000_000),
                      entry(3, TB+'seed', 100_000_000), entry(4, DL+'peer', 100_000_000,
                                                         'refs/heads/other'),
-                     entry(5, 'dl-legacy.seed', 200_000_000)]
+                     entry(5, 'dl-v3.seed', 200_000_000)]
         old = [entry(6, DL+'older', 1_500_000_000), entry(7, DL+'old', 1_500_000_000)]
         self.reset(protected + old)
         self.assertTrue(self.admit(4_000_000_000), self.log)
@@ -59,8 +59,9 @@ class DownloadReplacementTests(unittest.TestCase):
         self.assertEqual(self.snapshot()['entries'], protected + old[1:])
 
     def test_largest_first_avoids_deleting_extra_seeds_or_empty_entries(self):
-        protected = [entry(1, TC+'seed', 3_000_000_000),
-                     entry(2, CC+'seed', 2_000_000_000)]
+        protected = [entry(1, TC+'seed', 800_000_000),
+                     entry(2, CC+'seed', 2_000_000_000),
+                     entry(6, 'tc-v3-ubi2-old', 2_200_000_000)]
         old = [entry(3, DL+'empty', 0), entry(4, DL+'small', 100_000_000),
                entry(5, DL+'large', 2_000_000_000)]
         self.reset(protected + old)
@@ -69,7 +70,7 @@ class DownloadReplacementTests(unittest.TestCase):
         self.assertEqual(self.snapshot()['entries'], protected + old[:2])
 
     def test_does_not_delete_when_all_eligible_seeds_cannot_make_room(self):
-        entries = [entry(1, TC+'seed', 5_000_000_000),
+        entries = [entry(1, 'tc-v3-ubi2-old', 5_000_000_000),
                    entry(2, CC+'seed', 2_000_000_000), entry(3, DL+'old', 1_000_000_000)]
         self.reset(entries)
         self.assertFalse(self.admit(4_000_000_000), self.log)
@@ -95,7 +96,7 @@ class DownloadReplacementTests(unittest.TestCase):
 
     def test_existing_candidate_key_never_deletes_a_seed(self):
         entries = [entry(1, DL+'new', 100), entry(2, DL+'old', 4_000_000_000),
-                   entry(3, TC+'seed', 3_000_000_000)]
+                   entry(3, TC+'seed', 2_000_000_000)]
         self.reset(entries)
         self.assertFalse(self.admit(4_000_000_000), self.log)
         self.assertIn('already exists', self.log)
@@ -111,7 +112,7 @@ class DownloadReplacementTests(unittest.TestCase):
                 self.assertEqual(self.deletes(), [])
 
     def test_delete_failure_and_readback_faults_deny_upload(self):
-        entries = [entry(1, DL+'old', 4_000_000_000), entry(2, TC+'seed', 3_000_000_000)]
+        entries = [entry(1, DL+'old', 4_000_000_000 + h.HEADROOM), entry(2, TC+'seed', 3_000_000_000)]
         for faults in ({'fail_delete': 1}, {'ignore_delete': True}, {'fail_reads': [2]},
                        {'lose_read': 2, 'lose_id': 2}):
             with self.subTest(faults=faults):
@@ -131,7 +132,7 @@ class DownloadReplacementTests(unittest.TestCase):
         size = 4_000_000_000
         reserve = size + h.HEADROOM
         for extra, accepted in ((0, True), (1, False)):
-            self.reset([entry(1, TC+'seed', h.BUDGET-reserve+extra),
+            self.reset([entry(1, 'tc-v3-ubi2-old', h.BUDGET-reserve+extra),
                         entry(2, DL+'old', 1_000_000_000)])
             self.assertEqual(self.admit(size), accepted, self.log)
             self.assertEqual(self.deletes(), [['cache', 'delete', '2']] if accepted else [])

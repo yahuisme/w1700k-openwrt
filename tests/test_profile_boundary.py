@@ -28,7 +28,7 @@ class ProfileBoundaryTests(unittest.TestCase):
     def test_explicit_path_is_not_replaced_by_another_valid_profile(self):
         expected = json.loads((ROOT / 'user/default/build.json').read_text())
         with tempfile.TemporaryDirectory() as directory:
-            other = dict(expected, device='MX4200' if expected['device'] == 'W1700K' else 'W1700K')
+            other = dict(expected, cache_prefix=dict(expected['cache_prefix'], tc='tc-fixture-'))
             (Path(directory) / 'build.json').write_text(json.dumps(other))
             with patch.dict(os.environ, DK_PROFILE=directory):
                 self.assertEqual(self.loader().load(ROOT / 'user/default'), expected)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate the final build, before staging any release payload.
 
-Field contract: official OpenWrt/ImmortalWrt scripts/json_add_image_info.py,
+Field contract: official ImmortalWrt scripts/json_add_image_info.py,
 include/image.mk and target/linux/airoha/image/an7581.mk.
 """
 import hashlib
@@ -14,7 +14,7 @@ DEVICE = 'gemtek_w1700k-ubi'
 
 
 def _native_profile(config, targets, distro):
-    if distro not in ('openwrt', 'immortalwrt'):
+    if distro != 'immortalwrt':
         raise ValueError('unsupported distribution: ' + distro)
     image_name = f'{distro}-airoha-an7581-{DEVICE}-squashfs-sysupgrade.itb'
     lines = config.read_text().splitlines()
@@ -27,26 +27,21 @@ def _native_profile(config, targets, distro):
         for package in ('luci-app-' + app, 'luci-i18n-' + app + '-zh-cn'):
             if lines.count('CONFIG_PACKAGE_' + package + '=y') != 1:
                 raise ValueError('missing/duplicate required application: ' + package)
-    dependencies = ['curl', 'etherwake', 'ttyd',
-                    'kmod-nft-tproxy', 'kmod-tun', 'kmod-inet-diag', 'kmod-netlink-diag']
-    if distro == 'immortalwrt':
-        dependencies += ['apk-openssl', 'wpad-openssl', 'kmod-crypto-hw-eip93', 'kmod-crypto-cbc']
-        curl_tls = 'OPENSSL'
-    else:
-        dependencies += ['apk-mbedtls', 'wpad-mbedtls']
-        curl_tls = 'MBEDTLS'
+    crypto = ('kmod-crypto-hw-eip93', 'kmod-crypto-cbc')
+    dependencies = ('curl', 'etherwake', 'ttyd', 'kmod-nft-tproxy', 'kmod-tun',
+                    'kmod-inet-diag', 'kmod-netlink-diag', 'apk-openssl', 'wpad-openssl', *crypto)
     for package in dependencies:
         symbol = 'CONFIG_PACKAGE_' + package
         selections = [line for line in lines if line.startswith(symbol + '=')
                       or line == '# ' + symbol + ' is not set']
         if selections != [symbol + '=y']:
             raise ValueError('missing/duplicate required dependency: ' + package)
-    tls_prefix = 'CONFIG_LIBCURL_' + curl_tls
+    tls_prefix = 'CONFIG_LIBCURL_OPENSSL'
     tls_selections = [line for line in lines if line.startswith(tls_prefix + '=')
                       or line == '# ' + tls_prefix + ' is not set'
                       or re.fullmatch(r'CONFIG_LIBCURL_(?:MBEDTLS|WOLFSSL|OPENSSL|GNUTLS|NOSSL)=[ym]', line)]
     if tls_selections != [tls_prefix + '=y']:
-        raise ValueError('unexpected libcurl TLS backend: expected ' + curl_tls)
+        raise ValueError('unexpected libcurl TLS backend: expected OPENSSL')
     for package in ('usteer', 'luci-app-usteer', 'luci-i18n-usteer-zh-cn'):
         if any('CONFIG_PACKAGE_' + package + '=' + state in lines for state in ('y', 'm')):
             raise ValueError('Forbidden package: ' + package)
@@ -59,15 +54,14 @@ def _native_profile(config, targets, distro):
     images = sorted(targets.rglob('*sysupgrade*'))
     image = targets / 'airoha/an7581' / image_name
     profiles = targets / 'airoha/an7581/profiles.json'
-    if distro == 'immortalwrt':
-        manifest = image.with_name(image_name.removesuffix('-squashfs-sysupgrade.itb') + '.manifest')
-        if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size == 0:
-            raise ValueError('missing regular device manifest: kmod-crypto-hw-eip93 / kmod-crypto-cbc')
-        packages = [line.split(' - ', 1)[0] for line in manifest.read_text().splitlines()
-                    if ' - ' in line]
-        for package in ('kmod-crypto-hw-eip93', 'kmod-crypto-cbc'):
-            if packages.count(package) != 1:
-                raise ValueError('missing/duplicate required manifest dependency: ' + package)
+    manifest = image.with_name(image_name.removesuffix('-squashfs-sysupgrade.itb') + '.manifest')
+    if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size == 0:
+        raise ValueError('missing regular device manifest: kmod-crypto-hw-eip93 / kmod-crypto-cbc')
+    packages = [line.split(' - ', 1)[0] for line in manifest.read_text().splitlines()
+                if ' - ' in line]
+    for package in crypto:
+        if packages.count(package) != 1:
+            raise ValueError('missing/duplicate required manifest dependency: ' + package)
     if images != [image] or not image.is_file() or image.is_symlink() or image.stat().st_size == 0:
         raise ValueError('expected exactly one nonempty W1700K sysupgrade image')
     if sorted(targets.rglob('profiles.json')) != [profiles] or not profiles.is_file():

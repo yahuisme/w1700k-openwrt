@@ -1,6 +1,5 @@
 """Official-source migration contract; optional real prepared-tree checks."""
 import os
-import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -15,12 +14,9 @@ class OfficialMigrationTests(unittest.TestCase):
     def test_single_standard_official_source(self):
         workflow = WORKFLOW.read_text()
         self.assertIn('. "$DK_PROFILE/settings.ini"', workflow)
-        selected = json.loads((ROOT / 'user/default/build.json').read_text())['system']
-        for folder, system, branch in [('default', selected, 'main' if selected == 'openwrt' else 'master'),
-                                       ('immortalwrt', 'immortalwrt', 'master')]:
-            settings = (ROOT / 'user' / folder / 'settings.ini').read_text()
-            self.assertIn(f'REPO_URL="https://github.com/{system}/{system}"', settings)
-            self.assertIn(f'REPO_BRANCH="{branch}"', settings)
+        settings = (ROOT / 'user/default/settings.ini').read_text()
+        self.assertIn('REPO_URL="https://github.com/immortalwrt/immortalwrt"', settings)
+        self.assertIn('REPO_BRANCH="master"', settings)
         for removed in ('matrix.target', 'ubi2-oc', 'w1700k.github.io', 'vermagic.txt'):
             self.assertNotIn(removed, workflow)
         self.assertLess(workflow.index('git clean -ffdx'), workflow.index('./scripts/feeds update'))

@@ -1,5 +1,4 @@
-"""Read the native production workflow for the materialized distribution."""
-import json
+"""Read the native ImmortalWrt production workflow."""
 from pathlib import Path
 
 import yaml
@@ -14,14 +13,8 @@ def workflow():
     return yaml.safe_load(WORKFLOW.read_text())
 
 
-def distribution_inputs():
-    return [{key: job['env'][name] for key, name in INPUT_ENV.items()}
-            for job in workflow()['jobs'].values()]
-
-
 def build_job(document=None):
-    system = json.loads((ROOT / 'user/default/build.json').read_text())['system']
-    return (workflow() if document is None else document)['jobs'][system]
+    return (workflow() if document is None else document)['jobs']['immortalwrt']
 
 
 def selected_inputs():

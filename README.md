@@ -1,16 +1,10 @@
-# W1700K OpenWrt / ImmortalWrt
+# W1700K ImmortalWrt
 
-适用于 Quantum Fiber / Gemtek W1700K 的 OpenWrt 和 ImmortalWrt 固件。
-
-- [OpenWrt 官方 main](https://github.com/openwrt/openwrt/tree/main)
-- [ImmortalWrt 官方 master](https://github.com/immortalwrt/immortalwrt/tree/master)
+适用于 Quantum Fiber / Gemtek W1700K，基于 [ImmortalWrt 官方 master](https://github.com/immortalwrt/immortalwrt/tree/master)。
 
 ## 固件下载
 
-先选发行版，再从对应 Release 下载。不要混用不同发行版或不同 Release 的镜像。
-
-- [OpenWrt Releases](https://github.com/yahuisme/w1700k-openwrt/releases?q=W1700K-OpenWrt-)
-- [ImmortalWrt Releases](https://github.com/yahuisme/w1700k-openwrt/releases?q=W1700K-ImmortalWrt-)
+从 [ImmortalWrt Releases](https://github.com/yahuisme/w1700k-openwrt/releases?q=W1700K-ImmortalWrt-) 下载。首次刷机或完整重装所用的两个镜像必须来自同一 Release。
 
 每个 Release 提供三个镜像，按文件名后缀区分用途：
 
@@ -18,22 +12,19 @@
 | --- | --- |
 | `chainload-uboot.itb` | 在原厂 U-Boot 中首次刷入或重刷 Chainloader |
 | `initramfs-installer.itb` | 由 Chainloader 启动，初始化或重建 UBI2 并安装完整系统 |
-| `squashfs-sysupgrade.itb` | 同发行版日常升级 |
+| `squashfs-sysupgrade.itb` | 兼容的 ImmortalWrt UBI2 2.0 系统日常升级 |
 
 ## 首次刷机 / 完整重装（含救砖）
 
-首次刷机、救砖重装或旧版迁移时，先在原厂 U-Boot 中刷入 Chainloader，再启动 Installer 安装系统。两个镜像须来自同一 Release。
+首次刷机、救砖、从旧版或 OpenWrt 迁移，请按 [ImmortalWrt 刷机教程](w1700k-immortalwrt-first-flash.md) 操作：先在原厂 U-Boot 中刷入 Chainloader，再启动 Installer 安装系统。
 
-**此流程会清除原有系统与配置。无法进入原厂 U-Boot 时，不适用以下教程。**
-
-- [OpenWrt 刷机教程](w1700k-openwrt-first-flash.md)
-- [ImmortalWrt 刷机教程](w1700k-immortalwrt-first-flash.md)
+**此流程会清除原有系统与配置。无法进入原厂 U-Boot 时，本教程不适用。**
 
 ## 日常升级
 
-仅适用于已安装修正版 Chainloader、兼容版本为 2.0 的同发行版 UBI2 系统，无需重刷 Chainloader。旧版或布局不明时，按对应教程完整重装。
+仅适用于已安装修正版 Chainloader、UBI2 兼容版本为 2.0 的兼容 ImmortalWrt 系统，无需重刷 Chainloader。**不要从 OpenWrt 使用 sysupgrade 跨发行版刷写。** 旧版或布局不明时，按上述教程完整重装。
 
-1. 备份当前配置，下载同发行版的 `squashfs-sysupgrade.itb`。
+1. 备份当前配置，下载 ImmortalWrt 的 `squashfs-sysupgrade.itb`。
 2. 在 **系统 → 备份 / 升级** 上传镜像。建议取消勾选「保留配置」，这会清除现有设置。
 3. 校验通过后再升级，等待设备重启，期间不要断电。校验失败时不要强制刷写。
 
@@ -61,7 +52,7 @@ Aurora 主题、配置应用和中文包可通过作者的签名 APK 源更新�
 
 ## 默认设置
 
-两个发行版使用相同默认值，首次启动或不保留配置升级后生效。
+首次启动或不保留配置升级后生效。
 
 - 管理地址：`192.168.8.1`
 - 登录：`root`，初始密码留空；首次登录后请设置管理员密码
@@ -79,6 +70,6 @@ Aurora 主题、配置应用和中文包可通过作者的签名 APK 源更新�
 
 ## 构建与发布
 
-每日构建，也可手动运行 [Actions](https://github.com/yahuisme/w1700k-openwrt/actions/workflows/W1700K.yaml)。两个发行版各自构建和发布，只保留各自最新一版正式固件。
+每日构建 ImmortalWrt，也可手动运行 [Actions](https://github.com/yahuisme/w1700k-openwrt/actions/workflows/W1700K.yaml)。正式发布仅保留最新一版，不再构建或发布 OpenWrt。
 
 [补丁说明与来源](user/w1700k-patches/SOURCES.md)

@@ -34,13 +34,8 @@ for app in ('airoha-fancontrol', 'airoha-flowsense', 'airoha-npu', 'wifi7', 'wol
 CONFIG += ''.join(f'CONFIG_PACKAGE_{pkg}=y\n' for pkg in (
     'curl', 'etherwake', 'ttyd', 'kmod-nft-tproxy', 'kmod-tun', 'kmod-inet-diag',
     'kmod-netlink-diag'))
-if MATRIX['system'] == 'immortalwrt':
-    APK, WPAD = 'apk-openssl', 'wpad-openssl'
-    CURL_TLS = 'OPENSSL'
-    CONFIG += 'CONFIG_PACKAGE_kmod-crypto-hw-eip93=y\nCONFIG_PACKAGE_kmod-crypto-cbc=y\n'
-else:
-    APK, WPAD = 'apk-mbedtls', 'wpad-mbedtls'
-    CURL_TLS = 'MBEDTLS'
+APK, WPAD, CURL_TLS = 'apk-openssl', 'wpad-openssl', 'OPENSSL'
+CONFIG += 'CONFIG_PACKAGE_kmod-crypto-hw-eip93=y\nCONFIG_PACKAGE_kmod-crypto-cbc=y\n'
 CONFIG += f'CONFIG_PACKAGE_{APK}=y\nCONFIG_PACKAGE_{WPAD}=y\nCONFIG_LIBCURL_{CURL_TLS}=y\n'
 
 
@@ -50,9 +45,8 @@ class ReleaseTests(unittest.TestCase):
         output = base / 'openwrt_bin/targets/airoha/an7581'
         output.mkdir(parents=True)
         (base / '.config').write_text(CONFIG)
-        if MATRIX['system'] == 'immortalwrt':
-            manifest = output / (IMAGE.removesuffix('-squashfs-sysupgrade.itb') + '.manifest')
-            manifest.write_text('kmod-crypto-hw-eip93 - 6.18.60-r1\nkmod-crypto-cbc - 6.18.60-r1\n')
+        manifest = output / (IMAGE.removesuffix('-squashfs-sysupgrade.itb') + '.manifest')
+        manifest.write_text('kmod-crypto-hw-eip93 - 6.18.60-r1\nkmod-crypto-cbc - 6.18.60-r1\n')
         (output / IMAGE).write_bytes(b'fixture-not-firmware')
         data = {'target': 'airoha/an7581', 'version_code': 'r123-abcdef', 'profiles': {
             'gemtek_w1700k-ubi': {'supported_devices': ['gemtek,w1700k-ubi'],
@@ -62,12 +56,14 @@ class ReleaseTests(unittest.TestCase):
         (output / 'profiles.json').write_text(json.dumps(data))
         return output, data
 
-    def stage(self, base, inject=''):
+    def stage(self, base, inject='', *, repository='fixture/repo'):
         block = 'sudo() { "$@"; }; docker_exec() { shift; "$@"; };\n' + inject
         block += render(step('Validate and stage firmware')['run'], {})
         # With no explicit shell, GitHub runs bash -e (without pipefail).
         return subprocess.run(['bash', '-e', '-c', block], cwd=base,
-                              env=dict(os.environ, DK_OPENWRT=str(base), GITHUB_OUTPUT=str(base / 'output')), text=True, capture_output=True)
+                              env=dict(os.environ, DK_OPENWRT=str(base), GITHUB_OUTPUT=str(base / 'output'),
+                                       GITHUB_REPOSITORY=repository, GITHUB_SHA='a' * 40),
+                              text=True, capture_output=True)
 
     def test_stage_reports_only_a_complete_acceptance(self):
         for failing in ('', 'jq', 'sha256sum', 'date'):
@@ -165,7 +161,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_rejects_legacy_device_and_tls_overrides(self):
         from scripts.validate_firmware import validate, finalize
-        wrong_tls = 'MBEDTLS' if CURL_TLS == 'OPENSSL' else 'OPENSSL'
+        wrong_tls = 'MBEDTLS'
         cases = (
             (CONFIG + 'CONFIG_KERNEL_DEVMEM=y\n', 'Forbidden option: CONFIG_KERNEL_DEVMEM'),
             (CONFIG + 'CONFIG_BUSYBOX_CONFIG_DEVMEM=y\n', 'Forbidden option: CONFIG_BUSYBOX_CONFIG_DEVMEM'),
@@ -195,23 +191,44 @@ class ReleaseTests(unittest.TestCase):
                     self.assertIn(diagnostic, result.stderr)
                     self.assertFalse((base / 'firmware').exists())
 
-    def test_release_notes_link_to_current_default_settings(self):
+    def test_release_notes_follow_the_repository_slug(self):
+        for repo in ('yahuisme/w1700k-immortalwrt', 'fixture/fork'):
+            with self.subTest(repo=repo), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                self.fixture(base)
+                result = self.stage(base, repository=repo)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                notes = (base / 'firmware/release-notes.md').read_text()
+                self.assertIn('## 默认设置\n', (ROOT / 'README.md').read_text())
+                self.assertIn(f'[默认设置](https://github.com/{repo}#默认设置)', notes)
+                first_flash = next(line for line in notes.splitlines() if line.startswith('- [首次刷机 / 完整重装（含救砖）]'))
+                self.assertIn(f'(https://github.com/{repo}/blob/main/w1700k-immortalwrt-first-flash.md)', first_flash)
+                self.assertTrue(first_flash.endswith('：在原厂 U-Boot 刷 `chainload-uboot.itb`，再启动 `initramfs-installer.itb`。'))
+                upgrade = next(line for line in notes.splitlines() if line.startswith('- 日常升级：'))
+                self.assertEqual(upgrade, '- 日常升级：使用同发行版的 `squashfs-sysupgrade.itb`。')
+                self.assertNotIn('\n> ', notes)
+                self.assertNotIn('只用 Installer', notes)
+                self.assertNotIn('#默认访问', notes)
+
+    def test_validators_reject_explicit_openwrt(self):
+        from scripts.validate_firmware import validate, finalize
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             self.fixture(base)
-            result = self.stage(base)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            notes = (base / 'firmware/release-notes.md').read_text()
-            self.assertIn('## 默认设置\n', (ROOT / 'README.md').read_text())
-            self.assertIn('/w1700k-openwrt#默认设置', notes)
-            first_flash = next(line for line in notes.splitlines() if line.startswith('- [首次刷机 / 完整重装（含救砖）]'))
-            self.assertIn('/blob/main/w1700k-' + MATRIX['system'] + '-first-flash.md)', first_flash)
-            self.assertTrue(first_flash.endswith('：在原厂 U-Boot 刷 `chainload-uboot.itb`，再启动 `initramfs-installer.itb`。'))
-            upgrade = next(line for line in notes.splitlines() if line.startswith('- 日常升级：'))
-            self.assertEqual(upgrade, '- 日常升级：使用同发行版的 `squashfs-sysupgrade.itb`。')
-            self.assertNotIn('\n> ', notes)
-            self.assertNotIn('只用 Installer', notes)
-            self.assertNotIn('#默认访问', notes)
+            config = base / '.config'
+            targets = base / 'openwrt_bin/targets'
+            for checker, flags in ((validate, []), (finalize, ['--installer'])):
+                with self.subTest(checker=checker.__name__):
+                    self.assertTrue(checker(config, targets, 'immortalwrt')['images'])
+                    with self.assertRaisesRegex(ValueError, 'unsupported distribution: openwrt'):
+                        checker(config, targets, 'openwrt')
+                    proof = base / 'retired-proof.json'
+                    result = subprocess.run([sys.executable, str(ROOT / 'scripts/validate_firmware.py'),
+                                             str(config), str(targets), 'openwrt', str(proof), *flags],
+                                            capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('unsupported distribution: openwrt', result.stderr)
+                    self.assertFalse(proof.exists())
 
     def test_stage_contract(self):
         for case in ('valid', 'wrong-config', 'two-devices', 'missing-config', 'missing-target',
@@ -263,9 +280,7 @@ class ReleaseTests(unittest.TestCase):
                     expected = json.loads((ROOT / 'user/default/build.json').read_text())['images']
                     self.assertEqual({p.name for p in (base / 'firmware').glob('*.itb')}, set(expected))
                     notes = (base / 'firmware/release-notes.md').read_text()
-                    branch = 'main' if MATRIX['system'] == 'openwrt' else 'master'
-                    self.assertIn(MATRIX['title'] + ' ' + branch, notes)
-                    self.assertIn('https://github.com/' + MATRIX['system'] + '/' + MATRIX['system'], notes)
+                    self.assertIn('[ImmortalWrt master](https://github.com/immortalwrt/immortalwrt/tree/master)', notes)
                     self.assertNotIn('ubi2', notes)
                 else:
                     self.assertNotEqual(result.returncode, 0, case)
@@ -373,12 +388,12 @@ else: sys.exit(99)
                 version = (base / 'firmware/version.txt').read_text().strip()
                 standard = [f"W1700K-{MATRIX['title']}_24.01.01-08.00.00_r1",
                             f"W1700K-{MATRIX['title']}-r1-24.01.02_08.00.00"]
-                if MATRIX['system'] == 'openwrt':
-                    standard.append('W1700K-ubi2_24.01.03-08.00.00_r1')
+                retired = ['W1700K-ubi2_24.01.03-08.00.00_r1',
+                           'W1700K-OpenWrt-r1-24.01.04_08.00.00']
                 oc = ['W1700K-OpenWrt-OC_old', 'W1700K-OpenWrt-OC-r1-old', 'W1700K-ubi2-oc_old']
                 entries = [dict(tag_name=tag, id=1000 if tag == version else i+1, draft=False, prerelease=False,
                                 published_at=f'2026-01-{i+1:02d}T00:00:00Z')
-                           for i, tag in enumerate(standard + oc + [version, 'unrelated'])]
+                           for i, tag in enumerate(standard + retired + oc + [version, 'unrelated'])]
                 (base / 'releases.json').write_text(json.dumps([entries]))
                 env = dict(os.environ, PATH=tmp + ':' + os.environ['PATH'], STUB_ROOT=tmp, CASE=case, FAULT='',
                            GITHUB_SHA='a'*40, GITHUB_REPOSITORY='fixture/repo')

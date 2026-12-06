@@ -1,5 +1,4 @@
 """Keep official NAND timing and user-visible profile settings."""
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -31,12 +30,9 @@ class ConvergenceTests(unittest.TestCase):
                     'wol', 'ttyd'):
             for package in ('luci-app-' + app, 'luci-i18n-' + app + '-zh-cn'):
                 self.assertIn('CONFIG_PACKAGE_' + package + '=y', config)
-        distro = json.loads((ROOT / 'user/default/build.json').read_text())['system']
-        backends = ('apk-openssl', 'wpad-openssl') if distro == 'immortalwrt' else ('apk-mbedtls', 'wpad-mbedtls')
-        for package in ('etherwake', 'ttyd', *backends):
+        for package in ('etherwake', 'ttyd', 'apk-openssl', 'wpad-openssl'):
             self.assertIn('CONFIG_PACKAGE_' + package + '=y', config)
-        curl_tls = 'OPENSSL' if distro == 'immortalwrt' else 'MBEDTLS'
-        self.assertIn(f'CONFIG_LIBCURL_{curl_tls}=y', config)
+        self.assertIn('CONFIG_LIBCURL_OPENSSL=y', config)
         for symbol in ('CONFIG_KERNEL_DEVMEM', 'CONFIG_BUSYBOX_CONFIG_DEVMEM'):
             self.assertNotIn(symbol + '=y', config)
         for package in ('usteer', 'luci-app-usteer', 'luci-i18n-usteer-zh-cn'):

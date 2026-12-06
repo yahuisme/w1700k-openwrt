@@ -20,22 +20,19 @@ env:
   DK_PROFILE: /bld/user/default
   GH_TOKEN: ${{ github.token }}
 jobs:
-  openwrt:
-    name: OpenWrt build firmware
+  immortalwrt:
+    name: ImmortalWrt build firmware
     runs-on: ubuntu-24.04-arm
     env:
-      SYSTEM: openwrt
-      DISTRO_TITLE: OpenWrt
-      TC_PREFIX: tc-v3-ubi2-
-      CC_PREFIX: cc-v3-ubi2.
-      DL_PREFIX: dl-v3.
-      TB_PREFIX: tb-v1-ubi2-
-    steps: &firmware_steps
+      SYSTEM: immortalwrt
+      DISTRO_TITLE: ImmortalWrt
+      TC_PREFIX: tc-v3-immortalwrt-
+      CC_PREFIX: cc-v3-immortalwrt.
+      DL_PREFIX: dl-v3-immortalwrt.
+      TB_PREFIX: tb-v1-immortalwrt-
+    steps:
     - name: Check out repository
       uses: actions/checkout@v7
-
-    - name: Select distribution
-      run: python3 scripts/select_distribution.py "$SYSTEM"
 
     # Rolling caches contain no staging or build stamps.
     - name: Restore compiler cache
@@ -352,18 +349,16 @@ jobs:
         IFS='|' read -r stamp build_time <<< "$timestamps"
         VERSION="W1700K-${DISTRO_TITLE}-${revision}-${stamp}"
         echo "$VERSION" > firmware/version.txt
-        SOURCE_BRANCH=main
-        if [ "$SYSTEM" = immortalwrt ]; then SOURCE_BRANCH=master; fi
         RELEASE_NOTES="firmware/release-notes.md"
         cat > "$RELEASE_NOTES" <<EOF
         ## Quantum Fiber / Gemtek W1700K ${DISTRO_TITLE}
 
-        - 上游源码：[${DISTRO_TITLE} ${SOURCE_BRANCH}](https://github.com/${SYSTEM}/${SYSTEM}/tree/${SOURCE_BRANCH})
+        - 上游源码：[ImmortalWrt master](https://github.com/immortalwrt/immortalwrt/tree/master)
         - 构建时间：${build_time}
-        - [首次刷机 / 完整重装（含救砖）](https://github.com/yahuisme/w1700k-openwrt/blob/main/w1700k-${SYSTEM}-first-flash.md)：在原厂 U-Boot 刷 \`chainload-uboot.itb\`，再启动 \`initramfs-installer.itb\`。
+        - [首次刷机 / 完整重装（含救砖）](https://github.com/${GITHUB_REPOSITORY}/blob/main/w1700k-immortalwrt-first-flash.md)：在原厂 U-Boot 刷 \`chainload-uboot.itb\`，再启动 \`initramfs-installer.itb\`。
         - 日常升级：使用同发行版的 \`squashfs-sysupgrade.itb\`。
 
-        [默认设置](https://github.com/yahuisme/w1700k-openwrt#默认设置) · [补丁与功率定制](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/user/w1700k-patches/SOURCES.md)
+        [默认设置](https://github.com/${GITHUB_REPOSITORY}#默认设置) · [补丁与功率定制](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/user/w1700k-patches/SOURCES.md)
         EOF
         echo "acceptance=${acceptance%% *}" >> "$GITHUB_OUTPUT"
 
@@ -429,8 +424,6 @@ jobs:
         draft_id=$(python3 scripts/verify_release.py --find-draft "$draft_url" "$VERSION")
         python3 scripts/verify_release.py --draft-id "$draft_id" "$VERSION" "$proof" "$acceptance"
         current_main
-        # Keep W's existing latest designation on publication (one GitHub
-        # repository-wide flag); the retention groups below are per distro.
         gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$draft_id" \
           -F draft=false -f make_latest=true -f target_commitish="$GITHUB_SHA" --silent
         release_id=$(python3 scripts/verify_release.py --public-id "$draft_id" "$VERSION" "$proof" "$acceptance")
@@ -508,18 +501,3 @@ jobs:
         else
           echo "::warning::Release inventory unavailable; retaining all releases"
         fi
-
-  immortalwrt:
-    name: ImmortalWrt build firmware
-    needs: openwrt
-    # Serialize shared cache writers, but do not cascade build failures.
-    if: ${{ !cancelled() && needs.openwrt.result != 'cancelled' }}
-    runs-on: ubuntu-24.04-arm
-    env:
-      SYSTEM: immortalwrt
-      DISTRO_TITLE: ImmortalWrt
-      TC_PREFIX: tc-v3-immortalwrt-
-      CC_PREFIX: cc-v3-immortalwrt.
-      DL_PREFIX: dl-v3-immortalwrt.
-      TB_PREFIX: tb-v1-immortalwrt-
-    steps: *firmware_steps

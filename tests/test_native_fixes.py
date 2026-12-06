@@ -11,7 +11,6 @@ import tarfile
 import tempfile
 import unittest
 
-from scripts.select_distribution import select
 from scripts.validate_firmware import validate, finalize
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,11 +63,9 @@ class NativeFixes(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
 
-    def recipe(self, base, distro):
+    def recipe(self, base):
         recipe = base / 'recipe'
-        for name in ('user', 'installer'):
-            shutil.copytree(ROOT / name, recipe / name)
-        select(distro, recipe)
+        shutil.copytree(ROOT / 'user', recipe / 'user')
         return recipe
 
     def production(self, source, recipe):
@@ -87,16 +84,16 @@ class NativeFixes(unittest.TestCase):
                                       'stderr': result.stderr}) + '\n')
         return result
 
-    def setup_source(self, base, distro):
+    def setup_source(self, base):
         work = base / 'source'
-        self.populate(work, distro)
+        self.populate(work, 'immortalwrt')
         (work / MAILBOX).write_bytes((FIXTURE / '924-mailbox.patch.fixture').read_bytes())
         ttyd = work / 'feeds/packages/utils/ttyd/Makefile'
         ttyd.parent.mkdir(parents=True)
         ttyd.write_text('PKG_VERSION:=1.7.7\nPKG_RELEASE:=1\nPKG_HASH:=039dd995229377caee919898b7bd54484accec3bba49c118e2d5cd6ec51e3650\n')
         return work
 
-    def replay(self, base, distro, work):
+    def replay(self, base, work):
         mt = base / 'mt76'
         self.populate(mt, 'mt76')
         names = []
@@ -115,9 +112,8 @@ class NativeFixes(unittest.TestCase):
             self.assertEqual((work / MT76 / 'patches' / name).read_bytes(),
                              self.files['official/' + sha + '.patch'])
         kernel = base / 'kernel'
-        version = '6.18.64' if distro == 'openwrt' else '6.18.60'
-        self.populate(kernel, 'linux-' + version)
-        for path in sorted(name for name in self.files if name.startswith(distro + '/clock-chain/')):
+        self.populate(kernel, 'linux-6.18.60')
+        for path in sorted(name for name in self.files if name.startswith('immortalwrt/clock-chain/')):
             # The caller repairs the original native patch at buildroot layer.
             patch = (work / RESET).read_bytes() if Path(path).name == Path(RESET).name else self.files[path]
             if Path(path).name == Path(RESET).name:
@@ -158,11 +154,10 @@ class NativeFixes(unittest.TestCase):
         return mt
 
     def test_each_native_repair_is_maintained_and_replayed(self):
-        distro = json.loads((ROOT / 'user/default/build.json').read_text())['system']
         for name in ROOT_PATCHES:
             with self.subTest(patch=name), tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp)
-                self.populate(work, distro)
+                self.populate(work, 'immortalwrt')
                 patch = ROOT / 'user/w1700k-patches/patches' / name
                 self.assertTrue(patch.is_file(), 'missing maintained native repair: ' + name)
                 apply(work, patch.read_bytes())
@@ -173,44 +168,43 @@ class NativeFixes(unittest.TestCase):
                     eip = text.split('define KernelPackage/crypto-hw-eip93\n')[1].split('\nendef')[0]
                     self.assertIn('+kmod-crypto-cbc', eip)
 
-    def test_both_default_callers_apply_exact_ordered_sources(self):
-        for distro in (json.loads((ROOT / 'user/default/build.json').read_text())['system'],):
-            with self.subTest(distro=distro), tempfile.TemporaryDirectory() as tmp:
-                base = Path(tmp)
-                recipe = self.recipe(base, distro)
-                work = self.setup_source(base, distro)
-                result = self.production(work, recipe)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                mt = self.replay(base, distro, work)
-                self.check_source_models(mt)
-                for filename, before, after in (
-                    ('npu.c', 'q->queued--;', 'q->queued -= 0;'),
-                    ('mt76.h', 'return skb_mac_header(skb);', 'return skb->data;'),
-                    ('mac80211.c', 'ether_addr_equal(subframe, rfc1042_header)',
-                     'ether_addr_equal(skb->data, rfc1042_header)'),
-                ):
-                    path = mt / filename
-                    original = path.read_text()
-                    self.assertIn(before, original)
-                    path.write_text(original.replace(before, after))
-                    with self.assertRaises(AssertionError):
-                        self.check_source_models(mt)
-                    path.write_text(original)
-                config = (recipe / 'user/default/config.diff').read_text()
-                for package in ('kmod-crypto-hw-eip93', 'kmod-crypto-cbc'):
-                    self.assertEqual(config.splitlines().count('CONFIG_PACKAGE_' + package + '=y'),
-                                     int(distro == 'immortalwrt'))
-                # Exercise the workflow's actual profile -> builder config copy.
-                from workflow_fixture import build_job
-                block = next(step['run'] for step in build_job()['steps'] if step.get('id') == 'inputs')
-                command = next(line.strip() for line in block.splitlines()
-                               if line.strip() == 'cp $DK_PROFILE/config.diff .config')
-                subprocess.run(['bash', '-ec', command], cwd=base,
-                               env=dict(os.environ, DK_PROFILE=str(recipe / 'user/default')), check=True)
-                self.assertEqual((base / '.config').read_text(), config)
+    def test_default_profile_applies_exact_ordered_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            recipe = self.recipe(base)
+            work = self.setup_source(base)
+            result = self.production(work, recipe)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            mt = self.replay(base, work)
+            self.check_source_models(mt)
+            for filename, before, after in (
+                ('npu.c', 'q->queued--;', 'q->queued -= 0;'),
+                ('mt76.h', 'return skb_mac_header(skb);', 'return skb->data;'),
+                ('mac80211.c', 'ether_addr_equal(subframe, rfc1042_header)',
+                 'ether_addr_equal(skb->data, rfc1042_header)'),
+            ):
+                path = mt / filename
+                original = path.read_text()
+                self.assertIn(before, original)
+                path.write_text(original.replace(before, after))
+                with self.assertRaises(AssertionError):
+                    self.check_source_models(mt)
+                path.write_text(original)
+            config = (recipe / 'user/default/config.diff').read_text()
+            for package in ('kmod-crypto-hw-eip93', 'kmod-crypto-cbc'):
+                self.assertEqual(config.splitlines().count('CONFIG_PACKAGE_' + package + '=y'), 1)
+            # Exercise the workflow's actual profile -> builder config copy.
+            from workflow_fixture import build_job
+            block = next(step['run'] for step in build_job()['steps'] if step.get('id') == 'inputs')
+            command = next(line.strip() for line in block.splitlines()
+                           if line.strip() == 'cp $DK_PROFILE/config.diff .config')
+            subprocess.run(['bash', '-ec', command], cwd=base,
+                           env=dict(os.environ, DK_PROFILE=str(recipe / 'user/default')), check=True)
+            self.assertEqual((base / '.config').read_text(), config)
 
     def test_reviewed_openwrt_clock_refresh_uses_native_reset(self):
-        distro = json.loads((ROOT / 'user/default/build.json').read_text())['system']
+        # Independent archived source series exercises the maintained
+        # input-based native reset branch, not an active OpenWrt build.
         prefix = 'openwrt-clock-refresh/'
         clock_files = sorted(name.removeprefix(prefix) for name in self.files if name.startswith(prefix))
         self.assertEqual(len(clock_files), 19)
@@ -221,8 +215,8 @@ class NativeFixes(unittest.TestCase):
         for case in ('reviewed', 'missing', 'drift', 'extra', 'series', 'mixed', 'mixed-controller', 'cbc-drift'):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
-                recipe = self.recipe(base, distro)
-                work = self.setup_source(base, distro)
+                recipe = self.recipe(base)
+                work = self.setup_source(base)
                 if case != 'mixed':
                     (work / RESET).unlink()
                 self.populate(work, prefix.rstrip('/'))
@@ -415,75 +409,73 @@ class NativeFixes(unittest.TestCase):
         self.assertFalse(rejected(b'normal', flags={}, ethernet=True))
 
     def test_source_drift_absorption_and_conflicts_stop_before_copy(self):
-        for distro in (json.loads((ROOT / 'user/default/build.json').read_text())['system'],):
-            for fault in ('version', 'mirror', 'native-patch', 'series', 'series-link', 'reset-absorbed', 'cbc-absorbed',
-                          'collision', 'symlink', 'mailbox-drift', 'mailbox-collision',
-                          'mailbox-symlink', 'patch-reject-reset', 'patch-reject-cbc'):
-                with self.subTest(distro=distro, fault=fault), tempfile.TemporaryDirectory() as tmp:
-                    base = Path(tmp)
-                    recipe = self.recipe(base, distro)
-                    work = self.setup_source(base, distro)
-                    target = work / MT76 / 'Makefile'
-                    if fault == 'version':
-                        target.write_text(target.read_text().replace(self.manifest['mt76'], '0' * 40))
-                    if fault == 'mirror':
-                        target.write_text(target.read_text().replace('3a3844097e66021f21f0ec8508cb740ef6536a2243f74c47fd5a898edb26839f', '0' * 64))
-                    if fault == 'native-patch':
-                        next((work / MT76 / 'patches').glob('*.patch')).write_text('unexpected\n')
-                    if fault in ('series', 'series-link'):
-                        series = work / MT76 / 'patches/series'
-                        if fault == 'series':
-                            series.touch()
-                        else:
-                            series.symlink_to('missing')
-                    if fault == 'reset-absorbed':
-                        p = work / RESET
-                        p.write_text(p.read_text().replace('val |= assert ?', 'val = assert ?'))
-                    if fault == 'cbc-absorbed':
-                        p = work / 'package/kernel/linux/modules/crypto.mk'
-                        p.write_text(p.read_text().replace('+kmod-crypto-authenc \\\n', '+kmod-crypto-authenc \\\n\t+kmod-crypto-cbc \\\n'))
-                    if fault in ('collision', 'symlink'):
-                        p = work / MT76 / 'patches' / next(iter(AMSDU))
-                        p.symlink_to('/dev/null') if fault == 'symlink' else p.write_text('upstream owner\n')
-                    if fault == 'mailbox-drift':
-                        (work / MAILBOX).write_text('new upstream predecessor\n')
-                    if fault in ('mailbox-collision', 'mailbox-symlink'):
-                        p = (work / MAILBOX_ORDER).with_name('925-upstream.patch')
-                        if fault == 'mailbox-symlink':
-                            p.symlink_to('absent')
-                        else:
-                            p.write_text('upstream owner\n')
-                    if fault.startswith('patch-reject-'):
-                        name = ROOT_PATCHES[int(fault.endswith('cbc'))]
-                        payload = recipe / 'user/w1700k-patches/patches' / name
-                        original = payload.read_text()
-                        before_line = ('-+\t\tval |= assert ? 0 : BIT(id % RST_NR_PER_BANK);' if fault.endswith('reset')
-                                       else ' \t+kmod-crypto-authenc \\')
-                        self.assertIn(before_line, original)
-                        payload.write_text(original.replace(before_line, before_line + ' unreviewed'))
-                    before = {str(p.relative_to(work)): p.read_bytes() for p in work.rglob('*') if p.is_file()}
-                    result = self.production(work, recipe)
-                    self.assertNotEqual(result.returncode, 0, 'unreviewed/absorbed source silently accepted')
-                    if fault.startswith('patch-reject-'):
-                        self.assertIn('FAILED', result.stdout)
+        for fault in ('version', 'mirror', 'native-patch', 'series', 'series-link', 'reset-absorbed', 'cbc-absorbed',
+                      'collision', 'symlink', 'mailbox-drift', 'mailbox-collision',
+                      'mailbox-symlink', 'patch-reject-reset', 'patch-reject-cbc'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                recipe = self.recipe(base)
+                work = self.setup_source(base)
+                target = work / MT76 / 'Makefile'
+                if fault == 'version':
+                    target.write_text(target.read_text().replace(self.manifest['mt76'], '0' * 40))
+                if fault == 'mirror':
+                    target.write_text(target.read_text().replace('3a3844097e66021f21f0ec8508cb740ef6536a2243f74c47fd5a898edb26839f', '0' * 64))
+                if fault == 'native-patch':
+                    next((work / MT76 / 'patches').glob('*.patch')).write_text('unexpected\n')
+                if fault in ('series', 'series-link'):
+                    series = work / MT76 / 'patches/series'
+                    if fault == 'series':
+                        series.touch()
                     else:
-                        diagnostic = ('conflicting mt76 backport' if fault in ('collision', 'symlink') else
-                                      'unreviewed Airoha NPU mailbox predecessor' if fault == 'mailbox-drift' else
-                                      'conflicting Airoha NPU backport' if fault.startswith('mailbox-') else
-                                      'unreviewed mt76 source' if fault in ('version', 'mirror') else
-                                      'unreviewed mt76 native patches' if fault == 'native-patch' else
-                                      'unreviewed mt76 patch series' if fault.startswith('series') else
-                                      'unreviewed EIP93 package' if fault == 'cbc-absorbed' else
-                                      'unreviewed Airoha reset source')
-                        self.assertIn('ERROR: ' + diagnostic, result.stderr)
-                    after = {str(p.relative_to(work)): p.read_bytes() for p in work.rglob('*') if p.is_file()}
-                    self.assertEqual(before, after)
+                        series.symlink_to('missing')
+                if fault == 'reset-absorbed':
+                    p = work / RESET
+                    p.write_text(p.read_text().replace('val |= assert ?', 'val = assert ?'))
+                if fault == 'cbc-absorbed':
+                    p = work / 'package/kernel/linux/modules/crypto.mk'
+                    p.write_text(p.read_text().replace('+kmod-crypto-authenc \\\n', '+kmod-crypto-authenc \\\n\t+kmod-crypto-cbc \\\n'))
+                if fault in ('collision', 'symlink'):
+                    p = work / MT76 / 'patches' / next(iter(AMSDU))
+                    p.symlink_to('/dev/null') if fault == 'symlink' else p.write_text('upstream owner\n')
+                if fault == 'mailbox-drift':
+                    (work / MAILBOX).write_text('new upstream predecessor\n')
+                if fault in ('mailbox-collision', 'mailbox-symlink'):
+                    p = (work / MAILBOX_ORDER).with_name('925-upstream.patch')
+                    if fault == 'mailbox-symlink':
+                        p.symlink_to('absent')
+                    else:
+                        p.write_text('upstream owner\n')
+                if fault.startswith('patch-reject-'):
+                    name = ROOT_PATCHES[int(fault.endswith('cbc'))]
+                    payload = recipe / 'user/w1700k-patches/patches' / name
+                    original = payload.read_text()
+                    before_line = ('-+\t\tval |= assert ? 0 : BIT(id % RST_NR_PER_BANK);' if fault.endswith('reset')
+                                   else ' \t+kmod-crypto-authenc \\')
+                    self.assertIn(before_line, original)
+                    payload.write_text(original.replace(before_line, before_line + ' unreviewed'))
+                before = {str(p.relative_to(work)): p.read_bytes() for p in work.rglob('*') if p.is_file()}
+                result = self.production(work, recipe)
+                self.assertNotEqual(result.returncode, 0, 'unreviewed/absorbed source silently accepted')
+                if fault.startswith('patch-reject-'):
+                    self.assertIn('FAILED', result.stdout)
+                else:
+                    diagnostic = ('conflicting mt76 backport' if fault in ('collision', 'symlink') else
+                                  'unreviewed Airoha NPU mailbox predecessor' if fault == 'mailbox-drift' else
+                                  'conflicting Airoha NPU backport' if fault.startswith('mailbox-') else
+                                  'unreviewed mt76 source' if fault in ('version', 'mirror') else
+                                  'unreviewed mt76 native patches' if fault == 'native-patch' else
+                                  'unreviewed mt76 patch series' if fault.startswith('series') else
+                                  'unreviewed EIP93 package' if fault == 'cbc-absorbed' else
+                                  'unreviewed Airoha reset source')
+                    self.assertIn('ERROR: ' + diagnostic, result.stderr)
+                after = {str(p.relative_to(work)): p.read_bytes() for p in work.rglob('*') if p.is_file()}
+                self.assertEqual(before, after)
 
 
 class Eip93Acceptance(unittest.TestCase):
     def test_final_config_and_device_manifest(self):
         from test_release_safety import ReleaseTests, MATRIX
-        distro = MATRIX['system']
         for package in ('kmod-crypto-hw-eip93', 'kmod-crypto-cbc'):
             for fault in ('valid', 'absent', 'module', 'disabled', 'duplicate', 'conflict', 'manifest-missing', 'manifest-duplicate', 'manifest-absent', 'manifest-empty', 'manifest-symlink'):
                 with self.subTest(package=package, fault=fault), tempfile.TemporaryDirectory() as tmp:
@@ -492,11 +484,7 @@ class Eip93Acceptance(unittest.TestCase):
                     config = base / '.config'
                     selected = 'CONFIG_PACKAGE_' + package + '=y\n'
                     text = config.read_text()
-                    if distro == 'immortalwrt':
-                        for pkg in ('kmod-crypto-hw-eip93', 'kmod-crypto-cbc'):
-                            line = 'CONFIG_PACKAGE_' + pkg + '=y\n'
-                            if line not in text:
-                                text += line
+                    self.assertEqual(text.count(selected), 1)
                     if fault == 'absent': text = text.replace(selected, '')
                     if fault == 'module': text = text.replace(selected, selected.replace('=y', '=m'))
                     if fault == 'disabled': text = text.replace(selected, '# CONFIG_PACKAGE_' + package + ' is not set\n')
@@ -515,14 +503,14 @@ class Eip93Acceptance(unittest.TestCase):
                         manifest.rename(output / 'other.manifest')
                         manifest.symlink_to('other.manifest')
                     for checker in (validate, finalize):
-                        if fault == 'valid' or distro == 'openwrt':
-                            self.assertTrue(checker(config, base / 'openwrt_bin/targets', distro)['images'])
+                        if fault == 'valid':
+                            self.assertTrue(checker(config, base / 'openwrt_bin/targets', MATRIX['system'])['images'])
                         else:
                             with self.assertRaisesRegex(ValueError, package):
-                                checker(config, base / 'openwrt_bin/targets', distro)
+                                checker(config, base / 'openwrt_bin/targets', MATRIX['system'])
                     result = ReleaseTests().stage(base)
-                    self.assertEqual(result.returncode == 0, fault == 'valid' or distro == 'openwrt', result.stderr)
-                    if distro == 'immortalwrt' and fault != 'valid':
+                    self.assertEqual(result.returncode == 0, fault == 'valid', result.stderr)
+                    if fault != 'valid':
                         self.assertIn(package, result.stderr)
                         self.assertFalse((base / 'firmware').exists())
 

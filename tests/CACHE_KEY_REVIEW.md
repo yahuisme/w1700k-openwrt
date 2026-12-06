@@ -195,8 +195,10 @@ zstd result. No rolling prefixes change. Validation still completes before
 native tar extraction, and zstd decoding must finish successfully even after
 the tar end marker. The existing exact-match and cold-recovery rules remain.
 
-Once both current-branch TC namespaces have seeds, rolling CC/DL updates
-preserve room for one more TC of the largest observed size, including margin.
+Once the active TC namespace has a positive-size seed on the current branch,
+rolling CC/DL updates preserve room for one more TC of the largest such size,
+including margin. Retired OpenWrt/OC entries and other refs still consume the
+repository budget, but do not set the reserve or qualify for active pruning.
 Evaluate the steady-state projection after retiring the writer's old rolling
 entries separately from the real upload coexistence check. If room is already
 short, admit only updates that do not increase the projected occupancy. Never

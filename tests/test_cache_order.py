@@ -21,7 +21,7 @@ REAL = [entry(1, TC + 'a8b702', 1564072318),
 
 
 class CacheOrderTests(unittest.TestCase):
-    def test_merged_inventory_admits_compact_tc_and_preserves_peer(self):
+    def test_historical_inventory_admits_compact_tc_without_pruning_retired_tiers(self):
         # 2026-11-24 inventory (API outer sizes). Candidate 1.45 GB is an
         # admission target, not a claimed measured production zstd size.
         sizes = {'tc-v3-ubi2-': 1_609_000_717, 'tc-v3-immortalwrt-': 1_568_135_145,
@@ -38,25 +38,55 @@ class CacheOrderTests(unittest.TestCase):
                                  {e['key'] for e in inventory if not expected or e['key'] != TC + 'old'}
                                  | ({TC + 'new'} if expected else set()))
 
-    def test_merged_rolling_updates_do_not_consume_toolchain_reserve(self):
-        other = 'immortalwrt' if TC == 'tc-v3-ubi2-' else 'ubi2'
+    def test_rolling_updates_reserve_room_for_active_toolchain_only(self):
         for tier, prefix in (('cc', CC), ('dl', DL)):
             entries = [entry(1, TC + 'old', 1_450_000_000),
-                       entry(2, 'tc-v3-' + other + '-old', 1_565_000_000),
-                       entry(3, prefix + 'old', 1_500_000_000),
-                       entry(4, 'tc-v3-' + other + '-oc-protected', 3_600_000_000)]
-            for size, expected in ((2_000_000_000, []), (1_250_000_000, [tier]),
-                                   (1_500_000_000, [tier])):
+                       entry(2, 'tc-v3-ubi2-old', 1_565_000_000),
+                       entry(3, prefix + 'old', 1_200_000_000),
+                       entry(4, TC + 'oc-protected', 2_000_000_000),
+                       entry(5, TC + 'other', 1_690_000_000, 'refs/heads/other'),
+                       entry(6, TC + 'smaller', 10_000_000)]
+            # Both uploads fit the 10 GB hard limit. The 1.65 GB projection
+            # leaves room for the largest active TC but not the retired OP/OC
+            # or other-ref sizes; 1.75 GB consumes the active reserve itself.
+            for size, expected in ((1_650_000_000, [tier]), (1_750_000_000, [])):
                 with self.subTest(tier=tier, size=size):
                     saves, state, log = self.run_tail(entries, warm=True,
                         cc=size if tier == 'cc' else None, dl=size if tier == 'dl' else 0)
                     self.assertEqual(saves, expected, log)
                     if expected:
-                        self.assertTrue({1, 2, 4} <= {e['id'] for e in state['entries']})
+                        self.assertEqual([row for row in state['entries'] if row['id'] <= 6],
+                                         [row for row in entries if row['id'] != 3])
                     else:
                         self.assertIn('toolchain replacement reserve', log)
                         self.assertEqual(state['entries'], entries)
                         self.assertFalse(any(c[:2] == ['cache', 'delete'] for c in state['calls']))
+
+    def test_no_reserve_without_a_positive_current_ref_active_toolchain(self):
+        # The historical OP/OC entries, a larger active TC on another ref, and
+        # the zero-byte current-ref TC all remain counted/preserved, but none
+        # can establish the reserve. With no rolling seed, the budget boundary
+        # is the same for CC and DL, and neither may evict the retired entries.
+        from scripts.cache_helper import BUDGET, HEADROOM
+        size = 1_500_000_000
+        entries = [entry(1, TC + 'empty', 0),
+                   entry(2, 'tc-v3-ubi2-old', 1_565_000_000),
+                   entry(3, TC + 'oc-protected', 2_000_000_000),
+                   entry(4, TC + 'other', 1_690_000_000, 'refs/heads/other')]
+        retired_dl = BUDGET - size - HEADROOM - sum(int(e['size_in_bytes']) for e in entries)
+        for tier in ('cc', 'dl'):
+            for extra in (0, 1):
+                with self.subTest(tier=tier, extra=extra):
+                    inventory = entries + [entry(5, 'dl-v3.old', retired_dl + extra)]
+                    saves, state, log = self.run_tail(inventory, warm=True,
+                        cc=size if tier == 'cc' else None, dl=size if tier == 'dl' else 0)
+                    self.assertEqual(saves, [] if extra else [tier], log)
+                    self.assertEqual([row for row in state['entries'] if row['id'] <= 5], inventory)
+                    self.assertFalse(any(c[:2] == ['cache', 'delete'] for c in state['calls']))
+                    self.assertNotIn('toolchain replacement reserve', log)
+                    if extra:
+                        self.assertIn('repository budget exceeded' if tier == 'cc'
+                                      else 'download replacement cannot fit', log)
 
     def run_tail(self, entries, warm=False, cc: int | None = 535453831,
                  tc: int | None = 1575367741, fault='', fail_reads=(), delay=0, dl=100, tb=None):

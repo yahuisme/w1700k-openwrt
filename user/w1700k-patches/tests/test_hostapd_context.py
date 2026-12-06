@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay the shared power patch on pinned full OpenWrt/ImmortalWrt files."""
+"""Replay the power patch on pinned ImmortalWrt files and a historical control."""
 import gzip
 import hashlib
 import json
@@ -43,7 +43,7 @@ class HostapdContextTests(unittest.TestCase):
                      for p in work.rglob('*') if p.is_file() and p.suffix != '.rej'}
             return result, files
 
-    def test_both_distro_sources_accept_patch_without_changing_old_output(self):
+    def test_context_refresh_preserves_power_logic_and_native_shutdown(self):
         current = PATCH.read_bytes()
         # A context refresh must not change any added or removed source line.
         payload = lambda data: [line for line in data.splitlines()
@@ -56,7 +56,7 @@ class HostapdContextTests(unittest.TestCase):
                 self.assertNotIn(b'fuzz', result.stdout)
                 original, previous = self.replay(host, self.baseline)
                 if host == 'hostapd-old.uc':
-                    # Previous OpenWrt and current ImmortalWrt share these bytes.
+                    # The pinned ImmortalWrt and earlier OpenWrt sources share these bytes.
                     self.assertEqual(original.returncode, 0, original.stdout + original.stderr)
                     self.assertEqual(files, previous)
                 else:

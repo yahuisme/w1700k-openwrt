@@ -151,12 +151,14 @@ class BootstrapBudgetTests(unittest.TestCase):
                 entry(3, DL + 'old', 3_074_000_000)]
         for prefix, size, accepted in ((TB, 1_000_000_000, True),
                                        (TC, 2_000_000_000, True),
-                                       (CC, 3_000_000_000, True),
+                                       (CC, 3_000_000_000, False),
                                        (DL, 4_000_000_000, False)):
             inventory = base + [entry(4, TB + 'old', 1_000_000_000 + h.HEADROOM)]
             with self.subTest(prefix=prefix):
                 self.reset(inventory)
                 self.assertEqual(self.admit(size, prefix), accepted, self.log)
+                if prefix == CC:
+                    self.assertIn('toolchain replacement reserve', self.log)
                 self.assertEqual(self.deletes(), [])
                 self.assertEqual(self.snapshot()['entries'], inventory)
 

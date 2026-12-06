@@ -5,7 +5,7 @@ set -e
 echo "=============================================="
 echo "Running custom commands"
 
-# Keep the official OpenWrt version templates and machine version fields.
+# Keep the official ImmortalWrt version templates and machine version fields.
 
 # -------------------------------------------------
 # Keep native reset/upgrade reconnect defaults aligned with 99-w1700k-defaults.
@@ -294,9 +294,29 @@ rm -f tmp/.packageinfo 2>/dev/null || true
 # Shared regdb customization follows the official 500 patch.
 # -------------------------------------------------
 mkdir -p package/firmware/wireless-regdb/patches
+# Shared 610 replaces the upstream CN/US customization.
+rm -f package/firmware/wireless-regdb/patches/600-custom-change-txpower-and-dfs.patch
 
 cp -f "$PATCH_DIR/patches/610-w1700k-power-30.patch" package/firmware/wireless-regdb/patches/
 echo "regdb patch: 610-w1700k-power-30.patch"
 
 echo "=============================================="
 echo "Custom commands completed"
+
+# Refresh the ImmortalWrt FullCone patch for firewall4 3722eadc.
+FW4_RECIPE=package/network/config/firewall4
+FW4_TARGET="$FW4_RECIPE/patches/001-firewall4-add-support-for-fullcone-nat.patch"
+FW4_PATCH="$DK_PROFILE/firewall4-fullcone.patch"
+if [[ ! -f $FW4_PATCH || ! -s $FW4_PATCH || -L $FW4_PATCH ]]; then
+    echo 'ERROR: missing, empty or linked FullCone refresh' >&2
+    exit 1
+fi
+if [[ ! -f $FW4_TARGET || -L $FW4_TARGET ]] ||
+   ! grep -Fxq 'PKG_SOURCE_VERSION:=3722eadc088c3ab81389596ca9796112b436583a' "$FW4_RECIPE/Makefile" ||
+   ! grep -Fxq 'PKG_MIRROR_HASH:=a95c6cfe419c7d4e22bda5608aa6e46c67dadc9c7096879702d614cc498759d0' "$FW4_RECIPE/Makefile" ||
+   [[ $(sha256sum "$FW4_TARGET") != "abdbf8cd38e10e0cbbfc7a4656918fb93fa88e4da422ceb06ce08615c9004da4  $FW4_TARGET" ]]; then
+    echo 'ERROR: unreviewed firewall4 source; check FullCone refresh and upstream absorption' >&2
+    exit 1
+fi
+cp -f "$FW4_PATCH" "$FW4_TARGET"
+# End firewall4 patch refresh.

@@ -294,7 +294,6 @@ class WorkflowTests(unittest.TestCase):
     def test_cache_save_cleanup_order_and_failure_gates(self):
         workflow = yaml.safe_load(ENTRY.read_text())
         self.assertEqual(workflow['concurrency'], {'group': 'w1700k-cache', 'cancel-in-progress': False})
-        self.assertEqual(workflow['jobs']['immortalwrt']['needs'], 'openwrt')
         previous = -1
         for kind, path in [('cc', 'ccarchive'), ('tc', 'tcarchive'), ('dl', 'dlarchive')]:
             admission = step(kind + '_budget')

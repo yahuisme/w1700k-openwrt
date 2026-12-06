@@ -21,8 +21,8 @@ trap 'exit 143' TERM
 stage() { STAGE="$*"; log "Stage: $STAGE"; }
 
 INSTALLER_DIR="/installer"
-RECOVERY_IMAGE="${INSTALLER_DIR}/openwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-recovery.itb"
-SYSUPGRADE_IMAGE="${INSTALLER_DIR}/openwrt-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb"
+RECOVERY_IMAGE="${INSTALLER_DIR}/immortalwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-recovery.itb"
+SYSUPGRADE_IMAGE="${INSTALLER_DIR}/immortalwrt-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb"
 PAYLOAD_MANIFEST="${INSTALLER_DIR}/payload.sha256"
 FACTORY_BIN="${INSTALLER_DIR}/factory.bin"
 

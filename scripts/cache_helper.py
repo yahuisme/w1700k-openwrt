@@ -24,11 +24,10 @@ PROFILE = load(Path(__file__).resolve().parents[1] / 'user/default')
 SLOTS = {PROFILE['cache_prefix'][kind]: limit for kind, limit in
          [('tc', 2_000_000_000), ('cc', 3_000_000_000), ('dl', 4_000_000_000)]}
 # Independent bootstrap tier; keep the build_profile tc/cc/dl contract intact.
-BOOTSTRAP_PREFIX = 'tb-v1-' + ('immortalwrt-' if PROFILE['system'] == 'immortalwrt' else 'ubi2-')
+BOOTSTRAP_PREFIX = 'tb-v1-immortalwrt-'
 SLOTS[BOOTSTRAP_PREFIX] = 1_000_000_000
 BUDGET = 10_000_000_000
 HEADROOM = 64 * 1024 * 1024
-TOOLCHAIN_PREFIXES = ('tc-v3-ubi2-', 'tc-v3-immortalwrt-')
 
 
 def archive_reserve(size):
@@ -100,12 +99,11 @@ def validate(prefix, key):
 
 
 def preserve_toolchain_room(entries, prefix, key, ref, reserve):
-    # Budget for one more TC of the largest observed size: writers serialize.
+    # Budget for one more active TC; retired entries still count as used space.
     toolchains = [e for e in entries if e['ref'] == ref
-                  and e['key'].startswith(TOOLCHAIN_PREFIXES)
-                  and not e['key'].startswith(tuple(p + 'oc-' for p in TOOLCHAIN_PREFIXES))
+                  and owner(e['key']) == PROFILE['cache_prefix']['tc']
                   and e['size_in_bytes'] > 0]
-    if not all(any(e['key'].startswith(p) for e in toolchains) for p in TOOLCHAIN_PREFIXES):
+    if not toolchains:
         return
     used = sum(e['size_in_bytes'] for e in entries)
     old = sum(e['size_in_bytes'] for e in entries if e['ref'] == ref
@@ -202,7 +200,6 @@ def cleanup(prefix, keep):
             raise ValueError('saved key missing, empty or wrong branch')
         old = [e for e in entries if owner(e['key']) == prefix
                and e['ref'] == ref and e['key'] != keep]
-        # Peers may legitimately prune their own old generations concurrently.
         protected = {e['id'] for e in entries
                      if owner(e['key']) == prefix and e not in old}
         for e in old:

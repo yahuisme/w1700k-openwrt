@@ -5,7 +5,7 @@ import json
 import re
 import sys
 
-TITLES = {'openwrt': 'OpenWrt', 'immortalwrt': 'ImmortalWrt'}
+PREFIX = 'W1700K-ImmortalWrt'
 DATE = r'(?P<date>[0-9]{2}\.[0-9]{2}\.[0-9]{2})'
 TIME = r'(?P<time>[0-9]{2}\.[0-9]{2}\.[0-9]{2})'
 REV = r'r[0-9]+'
@@ -30,18 +30,15 @@ def published_at(row):
 
 
 def select(pages, system, current, verified_id):
-    title = TITLES[system]
-    current_pattern = rf'W1700K-{title}-{REV}-{DATE}_{TIME}'
+    if system != 'immortalwrt':
+        raise ValueError('unsupported distribution: ' + system)
+    current_pattern = rf'{PREFIX}-{REV}-{DATE}_{TIME}'
     current_build = build_time(current, (current_pattern,))
     if current_build is None:
         raise ValueError('Invalid current W1700K release tag')
-    # Legacy unlabelled UBI2 tags belong to OpenWrt; require full standard
-    # date/revision syntax so unrelated and retired OC tags cannot match.
-    families = (title, 'ubi2') if system == 'openwrt' else (title,)
-    legacy = [pattern for family in families for pattern in (
-        rf'W1700K-{family}-{REV}-{DATE}[-_]{TIME}',
-        rf'W1700K-{family}_{DATE}[-_]{TIME}_{REV}',
-    )]
+    # Recognize older ImmortalWrt formats only; preserve all other variants.
+    legacy = (rf'{PREFIX}-{REV}-{DATE}[-_]{TIME}',
+              rf'{PREFIX}_{DATE}[-_]{TIME}_{REV}')
     # release_inventory.py requests 100 entries per page.
     if (not isinstance(pages, list) or not pages or any(not isinstance(p, list) for p in pages)
             or any(len(p) != 100 for p in pages[:-1]) or not 1 <= len(pages[-1]) <= 100):

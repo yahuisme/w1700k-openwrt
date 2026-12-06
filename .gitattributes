@@ -1,5 +1,5 @@
 # Unified-diff context prefixes and immutable reference bytes are intentional.
-user/immortalwrt/firewall4-fullcone.patch whitespace=-blank-at-eol,-space-before-tab
+user/default/firewall4-fullcone.patch whitespace=-blank-at-eol,-space-before-tab
 user/w1700k-patches/patches/110-run-libuv-loop.patch text eol=lf whitespace=-blank-at-eol
 user/w1700k-patches/patches/002-w1700k-cpufreq-resources.patch whitespace=-space-before-tab
 user/w1700k-patches/patches/003-airoha-fan-init.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
@@ -26,9 +26,7 @@ user/w1700k-patches/tests/fixtures/mt76-txfree/mt7996/mac.c -whitespace
 user/w1700k-patches/tree/package/network/utils/iwinfo/patches/998-*.patch whitespace=-blank-at-eol,-space-before-tab
 user/w1700k-patches/patches/998-single-wiphy.patch whitespace=-blank-at-eol,-space-before-tab
 user/w1700k-patches/tests/fixtures/iwinfo-scan/*.fixture -whitespace
-user/w1700k-patches/tests/fixtures/channel-local-info.diff.fixture -whitespace
 user/w1700k-patches/tests/fixtures/mt76-txpower/911-before.patch.fixture -whitespace
-user/w1700k-patches/tests/fixtures/mt76-txpower/911-desired-cache.diff.fixture -whitespace
 user/w1700k-patches/tests/fixtures/mt76-txpower/backports-net-mac80211-cfg.c.fixture -whitespace
 user/w1700k-patches/tests/fixtures/mt76-txpower/backports-net-mac80211-driver-ops.c.fixture -whitespace
 user/w1700k-patches/tests/fixtures/mt76-txpower/backports-net-mac80211-iface.c.fixture -whitespace

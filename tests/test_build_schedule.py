@@ -39,10 +39,7 @@ class BuildScheduleTests(unittest.TestCase):
         self.assertNotRegex(line, r'\d{1,2}[:：]\d{2}')
 
     def test_build_has_no_daily_date_gate(self):
-        self.assertEqual(set(self.workflow['jobs']), {'openwrt', 'immortalwrt'})
-        self.assertNotIn('needs', self.workflow['jobs']['openwrt'])
-        self.assertNotIn('if', self.workflow['jobs']['openwrt'])
-        self.assertEqual(self.workflow['jobs']['immortalwrt']['needs'], 'openwrt')
+        self.assertNotIn('if', self.workflow['jobs']['immortalwrt'])
         self.assertFalse((ROOT / 'scripts/build_schedule.py').exists())
 
     def test_manual_dispatch_remains_available(self):

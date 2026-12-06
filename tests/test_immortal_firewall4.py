@@ -1,5 +1,4 @@
-"""Replay the selected ImmortalWrt FullCone patch against exact upstream sources."""
-import json
+"""Replay the ImmortalWrt FullCone patch against exact upstream sources."""
 import os
 from pathlib import Path
 import shutil
@@ -8,47 +7,29 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SYSTEM = json.loads((ROOT / 'user/default/build.json').read_text())['system']
+PROFILE = ROOT / 'user/default'
+REPLACEMENT = 'firewall4-fullcone.patch'
 PATCH = 'package/network/config/firewall4/patches/001-firewall4-add-support-for-fullcone-nat.patch'
 START = '# Refresh the ImmortalWrt FullCone patch for firewall4 3722eadc.\n'
 END = '# End firewall4 patch refresh.\n'
 
 
-def assert_selection(test, custom, system):
-    test.assertEqual(custom.count(START), int(system == 'immortalwrt'))
-    test.assertEqual(custom.count(END), int(system == 'immortalwrt'))
-    if system == 'immortalwrt':
-        test.assertIn('"$DK_USER/immortalwrt/firewall4-fullcone.patch"', custom)
-
-
-class PristineFullConeSelection(unittest.TestCase):
-    """Cross-distribution selector coverage belongs to the pristine group."""
-
-    @unittest.skipUnless(SYSTEM == 'openwrt', 'cross-distribution selector requires a pristine checkout')
-    def test_refresh_is_selected_only_for_immortalwrt(self):
-        for system in ('openwrt', 'immortalwrt'):
-            with self.subTest(system=system), tempfile.TemporaryDirectory() as tmp:
-                assert_selection(self, materialize(Path(tmp), system), system)
-
-
-def materialize(root, system):
-    for folder in ('user', 'installer', 'scripts'):
-        shutil.copytree(ROOT / folder, root / folder)
-    subprocess.run(['/usr/bin/python3', 'scripts/select_distribution.py', system],
-                   cwd=root, check=True)
-    return (root / 'user/default/custom.sh').read_text()
-
-
 class ImmortalFirewall4(unittest.TestCase):
-    def test_refresh_matches_materialized_profile(self):
-        assert_selection(self, (ROOT / 'user/default/custom.sh').read_text(), SYSTEM)
+    def test_refresh_reads_the_checked_in_default_profile(self):
+        custom = (PROFILE / 'custom.sh').read_text()
+        self.assertEqual(custom.count(START), 1)
+        self.assertEqual(custom.count(END), 1)
+        self.assertTrue((PROFILE / REPLACEMENT).is_file())
 
     @unittest.skipUnless(os.environ.get('FIREWALL4_SOURCE'),
                          'set FIREWALL4_SOURCE to exact firewall4 3722eadc source')
-    def test_selected_refresh_applies_without_fuzz_and_preserves_fullcone(self):
+    def test_refresh_applies_without_fuzz_and_preserves_fullcone(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            custom = materialize(root, 'immortalwrt')
+            profile = root / 'user/default'
+            shutil.copytree(PROFILE, profile)
+            env = dict(os.environ, DK_USER=str(profile.parent), DK_PROFILE=str(profile))
+            custom = (profile / 'custom.sh').read_text()
             self.assertIn(START, custom)
             refresh = custom[custom.index(START):custom.index(END) + len(END)]
             tree = root / 'firewall4'
@@ -58,7 +39,7 @@ class ImmortalFirewall4(unittest.TestCase):
             recipe = destination.parent.parent / 'Makefile'
             native = Path(os.environ['FIREWALL4_NATIVE_PATCH']).read_bytes()
             recipe_text = Path(os.environ['FIREWALL4_NATIVE_RECIPE']).read_text()
-            replacement = root / 'user/immortalwrt/firewall4-fullcone.patch'
+            replacement = profile / REPLACEMENT
             local = replacement.read_bytes()
             for fault in ('empty', 'recipe', 'native'):
                 with self.subTest(fault=fault):
@@ -67,7 +48,7 @@ class ImmortalFirewall4(unittest.TestCase):
                     original = native + b'\n' if fault == 'native' else native
                     destination.write_bytes(original)
                     result = subprocess.run(['bash', '-ec', refresh], cwd=tree,
-                                            env=dict(os.environ, DK_USER=str(root / 'user')),
+                                            env=env,
                                             capture_output=True, text=True)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn('FullCone refresh', result.stderr)
@@ -76,11 +57,10 @@ class ImmortalFirewall4(unittest.TestCase):
             recipe.write_text(recipe_text)
             destination.write_bytes(native)
             result = subprocess.run(['bash', '-ec', refresh], cwd=tree,
-                                    env=dict(os.environ, DK_USER=str(root / 'user')),
+                                    env=env,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(destination.read_bytes(),
-                             (root / 'user/immortalwrt/firewall4-fullcone.patch').read_bytes())
+            self.assertEqual(destination.read_bytes(), local)
             result = subprocess.run(['patch', '-p1', '--fuzz=0', '--no-backup-if-mismatch'],
                                     cwd=tree, input=destination.read_text(),
                                     capture_output=True, text=True)
@@ -101,9 +81,9 @@ class ImmortalFirewall4(unittest.TestCase):
             self.assertEqual(rules.count('include("zone-fullcone.uc"'), 4)
             self.assertTrue((tree / 'root/usr/share/firewall4/templates/zone-fullcone.uc').is_file())
             # A missing refresh input must stop customization, not retain stale upstream patches.
-            (root / 'user/immortalwrt/firewall4-fullcone.patch').unlink()
+            replacement.unlink()
             result = subprocess.run(['bash', '-ec', refresh + '\ntouch reached'], cwd=tree,
-                                    env=dict(os.environ, DK_USER=str(root / 'user')),
+                                    env=env,
                                     capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((tree / 'reached').exists())
@@ -115,7 +95,7 @@ class ImmortalFirewall4(unittest.TestCase):
             tree = Path(tmp) / 'firewall4'
             shutil.copytree(os.environ['FIREWALL4_SOURCE'], tree)
             result = subprocess.run(['patch', '-p1', '--fuzz=0', '--batch', '--no-backup-if-mismatch',
-                                     '-i', str(ROOT / 'user/immortalwrt/firewall4-fullcone.patch')],
+                                     '-i', str(PROFILE / REPLACEMENT)],
                                     cwd=tree, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             fw4 = tree / 'root/usr/share/ucode/fw4.uc'
@@ -156,7 +136,7 @@ for (let flags in [["0", "0"], ["1", "0"], ["0", "1"], ["1", "1"]]) {
             tree = Path(tmp) / 'firewall4'
             shutil.copytree(os.environ['FIREWALL4_SOURCE'], tree)
             subprocess.run(['patch', '-p1', '--fuzz=0', '--batch', '--no-backup-if-mismatch',
-                            '-i', str(ROOT / 'user/immortalwrt/firewall4-fullcone.patch')], cwd=tree, check=True)
+                            '-i', str(PROFILE / REPLACEMENT)], cwd=tree, check=True)
             templates = tree / 'root/usr/share/firewall4/templates'
             text = (templates / 'ruleset.uc').read_text()
             start = text.rindex('{% for (let zone in fw4.zones()): %}', 0, text.index('chain dstnat_{{'))

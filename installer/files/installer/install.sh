@@ -269,7 +269,6 @@ build_factory_volume() {
 
   # ---- New factory blob layout ----
   FACTORY_SIZE=$((0x10000))
-  EEPROM_DST_OFF=$((0x0))
   WAN_MAC_OFF=$((0x5000))
   LAN_MAC_OFF=$((0x6000))
   FAN_ID_OFF=$((0x7000))
@@ -297,10 +296,11 @@ build_factory_volume() {
   [ "$(hexdump -v -n 2 -e '1/1 "%02x"' "$eeprom_bin")" = "9079" ] || die "EEPROM magic mismatch"
 
   log "Creating empty factory blob (${FACTORY_SIZE} bytes)..."
-  dd if=/dev/zero of="$FACTORY_BLOB" bs=1 count="$FACTORY_SIZE" 2>/dev/null
+  # Bulk transfers here stay in RAM, unlike the separately checked NAND reads.
+  dd if=/dev/zero of="$FACTORY_BLOB" iflag=fullblock bs="$FACTORY_SIZE" count=1 2>/dev/null
 
   log "Copying EEPROM (len 0x$(printf %x "$eeprom_size")) -> blob @0x0..."
-  dd if="$eeprom_bin" of="$FACTORY_BLOB" bs=1 seek="$EEPROM_DST_OFF" count="$eeprom_size" conv=notrunc 2>/dev/null
+  dd if="$eeprom_bin" of="$FACTORY_BLOB" iflag=fullblock bs="$eeprom_size" count=1 conv=notrunc 2>/dev/null
 
   log "Writing WAN/LAN MACs as hex bytes..."
   WAN_HEX="$(mac_to_hex "$WAN_MAC")"
@@ -417,7 +417,8 @@ get_factory_macs "$DSD_OFF" "$DSD_LEN"
 ecc_after="$(read_factory_ecc_failures)"
 [ "$ecc_before" = "$ecc_after" ] || die "mtd0/ecc_failures changed during factory reads ($ecc_before -> $ecc_after)"
 build_factory_volume "$EEPROM_DUMP" "$FACTORY_BIN"
-require_file "$FACTORY_BIN"
+factory_size="$(wc -c < "$FACTORY_BIN")"
+[ "$factory_size" -eq "$FACTORY_SIZE" ] || die "Factory blob length must be $FACTORY_SIZE bytes"
 
 stage "prepare UBI"
 install_prepare_ubi /dev/mtd2

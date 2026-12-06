@@ -248,11 +248,13 @@ jobs:
     # Go may add downloads during world; cache-only faults must not block staging.
     - name: Check download cache changes
       id: dl_changed
-      continue-on-error: true
       env:
         RESTORED_DL_KEY: ${{ steps.download.outputs.matched-key }}
       run: |
-        change=$(sudo python3 scripts/dlcache.py check dlcache "$RUNNER_TEMP/dlcache-before.json" --restored "${RESTORED_DL_KEY:-}")
+        if ! change=$(sudo python3 scripts/dlcache.py check dlcache "$RUNNER_TEMP/dlcache-before.json" --restored "${RESTORED_DL_KEY:-}"); then
+          echo '::warning::Download cache comparison failed; skipping its save.'
+          change=save=false
+        fi
         printf '%s\n' "$change" >> "$GITHUB_OUTPUT"
 
     # One standard writer: total 10 GB including legacy entries and margin.

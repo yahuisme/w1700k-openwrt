@@ -41,17 +41,24 @@ class DownloadCacheTests(unittest.TestCase):
         self.run_helper('snapshot')
         self.assertEqual(self.run_helper('check', ''), 'save=true')
 
-    def test_cold_seed_checks_types_without_hashing_file_contents(self):
+    def test_cold_or_changed_count_checks_types_without_hashing_file_contents(self):
         self.run_helper('prepare')
-        (self.dl / 'source.tar').write_bytes(b'new source')
+        source = self.dl / 'source.tar'
+        source.write_bytes(b'new source')
         with patch.object(dlcache.hashlib, 'file_digest', wraps=dlcache.hashlib.file_digest) as digest:
             self.assertTrue(dlcache.changed(self.dl, self.state, ''))
+            self.assertTrue(dlcache.changed(self.dl, self.state, 'dl-v3.previous'))
             digest.assert_not_called()
+            dlcache.snapshot(self.dl, self.state)
+            digest.reset_mock()
+            source.write_bytes(b'new bytes!')
             self.assertTrue(dlcache.changed(self.dl, self.state, 'dl-v3.previous'))
             digest.assert_called_once()
+        (self.dl / 'second.tar').write_bytes(b'another download')
         os.mkfifo(self.dl / 'unexpected')
-        with self.assertRaisesRegex(ValueError, 'unsupported download item'):
-            dlcache.changed(self.dl, self.state, '')
+        for restored in ('', 'dl-v3.previous'):
+            with self.subTest(restored=restored), self.assertRaisesRegex(ValueError, 'unsupported download item'):
+                dlcache.changed(self.dl, self.state, restored)
 
     def test_empty_cold_and_hot(self):
         (self.dl / 'empty-directory').mkdir()

@@ -164,22 +164,36 @@ class ReleaseTests(unittest.TestCase):
                 self.assertIn(package, result.stderr)
 
     def test_rejects_legacy_device_and_tls_overrides(self):
+        from scripts.validate_firmware import validate, finalize
         wrong_tls = 'MBEDTLS' if CURL_TLS == 'OPENSSL' else 'OPENSSL'
         cases = (
             (CONFIG + 'CONFIG_KERNEL_DEVMEM=y\n', 'Forbidden option: CONFIG_KERNEL_DEVMEM'),
             (CONFIG + 'CONFIG_BUSYBOX_CONFIG_DEVMEM=y\n', 'Forbidden option: CONFIG_BUSYBOX_CONFIG_DEVMEM'),
+            (CONFIG + 'CONFIG_BUSYBOX_DEFAULT_DEVMEM=y\n', 'Forbidden option: CONFIG_BUSYBOX_DEFAULT_DEVMEM'),
             (CONFIG.replace(f'CONFIG_LIBCURL_{CURL_TLS}=y', f'CONFIG_LIBCURL_{wrong_tls}=y'),
              f'unexpected libcurl TLS backend: expected {CURL_TLS}'),
+            (CONFIG + 'CONFIG_LIBCURL_NOSSL=y\n', f'unexpected libcurl TLS backend: expected {CURL_TLS}'),
+            (CONFIG + f'# CONFIG_LIBCURL_{CURL_TLS} is not set\n',
+             f'unexpected libcurl TLS backend: expected {CURL_TLS}'),
         )
-        for config, diagnostic in cases:
-            with self.subTest(diagnostic=diagnostic), tempfile.TemporaryDirectory() as tmp:
+        for index, (config, diagnostic) in enumerate(((CONFIG, None), *cases)):
+            with self.subTest(case=index, diagnostic=diagnostic), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 self.fixture(base)
-                (base / '.config').write_text(config)
+                config_file = base / '.config'
+                config_file.write_text(config)
+                args = (config_file, base / 'openwrt_bin/targets', MATRIX['system'])
+                for checker in (validate, finalize):
+                    if diagnostic is None:
+                        self.assertTrue(checker(*args)['images'])
+                    else:
+                        with self.assertRaisesRegex(ValueError, diagnostic):
+                            checker(*args)
                 result = self.stage(base)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(diagnostic, result.stderr)
-                self.assertFalse((base / 'firmware').exists())
+                self.assertEqual(result.returncode == 0, diagnostic is None, result.stderr)
+                if diagnostic is not None:
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertFalse((base / 'firmware').exists())
 
     def test_release_notes_link_to_current_default_settings(self):
         with tempfile.TemporaryDirectory() as tmp:

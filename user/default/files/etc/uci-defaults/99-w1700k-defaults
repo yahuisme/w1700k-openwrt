@@ -27,8 +27,15 @@ retire_defaults() {
     # Persist the commits and script removal before dropping the retry guard.
     sync && rm -f /etc/uci-defaults/99-w1700k-defaults && sync && rm -rf "$RETRY" "$ORIGIN"
 }
+clear_receipts() {
+    # UCI syncs the temporary file, not the directory after its rename.
+    # Keep recovery data until successful commits have reached storage.
+    [ "$#" -eq 0 ] || { sync && rm -f "$@"; } ||
+        echo 'W1700K defaults: could not clear completed commit markers; keeping remaining markers for retry' >&2
+}
 if [ -d "$RETRY" ]; then
     STATUS=0
+    set --
     for PACKAGE in $SCOPE; do
         [ -f "$RETRY/$PACKAGE.sha256" ] || continue
         BEFORE="$(cat "$RETRY/$PACKAGE.sha256")" &&
@@ -40,10 +47,14 @@ if [ -d "$RETRY" ]; then
             STATUS=1
             continue
         fi
-        rm -f "$RETRY/$PACKAGE.sha256" || STATUS=1
+        set -- "$@" "$RETRY/$PACKAGE.sha256"
     done
-    [ "$STATUS" = 0 ] && retire_defaults
-    exit $?
+    if [ "$STATUS" = 0 ]; then
+        retire_defaults
+        exit $?
+    fi
+    clear_receipts "$@"
+    exit 1
 fi
 
 config_hash() {
@@ -128,10 +139,11 @@ cleanup() {
     # the native boot caller's unqualified uci commit ignores package failures.
     if [ -d "$WORK/previous" ] && [ ! -e "$NEXT" ] && [ -d /tmp/.uci ]; then
         STATUS=0
+        set --
         for PACKAGE in $PACKAGES; do
             [ -f "$RETRY/$PACKAGE.sha256" ] || continue
             if uci commit "$PACKAGE"; then
-                rm -f "$RETRY/$PACKAGE.sha256" || STATUS=1
+                set -- "$@" "$RETRY/$PACKAGE.sha256"
             else
                 echo "W1700K defaults: commit failed for $PACKAGE; retaining it for retry" >&2
                 STATUS=1
@@ -139,6 +151,8 @@ cleanup() {
         done
         if [ "$STATUS" = 0 ]; then
             retire_defaults || STATUS=1
+        else
+            clear_receipts "$@"
         fi
     else
         if [ -n "$PENDING" ] && [ ! -e "$PENDING" ]; then

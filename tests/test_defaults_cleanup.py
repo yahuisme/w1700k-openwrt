@@ -16,6 +16,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'user/default/files/etc/uci-defaults/99-w1700k-defaults'
 SYNC_STUB = '''#!/bin/sh
+if [ "$FAULT" = unsynced-commit ] && [ -e /commit-armed ] && [ ! -e /commit-durable ]; then
+    if [ -f /etc/.w1700k-defaults-retry/system.sha256 ]; then
+        : > /commit-durable
+    else
+        echo 'commit receipt removed before sync' > /fault-events
+        exit 1
+    fi
+fi
 if [ "$FAULT" = origin-sync ] && [ -s /journal-order ] && [ ! -e /fault-events ]; then
     echo "$FAULT" > /fault-events
     exit 1
@@ -100,8 +108,12 @@ case "$op" in
 esac
 case "$FAULT:$op:$key" in
  show:show:wireless|read:get:wireless.radio5.band|ipaddr:add_list:network.lan.ipaddr=*|ssid:set:wireless.wifinet2g.ssid=*) return 1;;
- commit-network:commit:network) return 1;;
- commit-network:commit:)
+ unsynced-commit:commit:system)
+  /sbin/uci-real commit system || return $?
+  : > /commit-armed
+  exit 0;;
+ commit-network:commit:network|unsynced-commit:commit:network) return 1;;
+ commit-network:commit:|unsynced-commit:commit:)
   for file in /tmp/.uci/*; do
    [ "${file##*/}" = network ] || /sbin/uci-real commit "${file##*/}"
   done
@@ -260,7 +272,12 @@ esac
                 self.assertFalse(script.exists())
                 self.assertFalse((root / 'etc/.w1700k-defaults-origin').exists())
                 return
-            if fault == 'commit-network':
+            if fault == 'unsynced-commit':
+                self.assertTrue((root / 'commit-armed').exists(), calls)
+                self.assertIn("option hostname 'W1700K'", after)
+                self.assertTrue((root / 'commit-durable').exists(), fault_events)
+                self.assertEqual(fault_events, [])
+            if fault in ('commit-network', 'unsynced-commit'):
                 self.assertTrue(retained, calls)
                 self.assertIn('commit network', calls)
                 self.assertIn('commit wireless', calls, 'later commits must still be attempted')
@@ -379,6 +396,9 @@ esac
         for edited in (False, True):
             with self.subTest(edited=edited):
                 self.run_boot(fault='commit-network', edit_failed_package=edited)
+
+    def test_partial_commit_persists_config_before_discarding_retry_marker(self):
+        self.run_boot(fault='unsynced-commit')
 
     def test_interrupted_retirement_does_not_regenerate_defaults(self):
         self.run_boot(fault='commit-network', edit_failed_package=True, interrupt_retirement=True)

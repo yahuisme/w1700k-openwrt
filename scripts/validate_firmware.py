@@ -41,12 +41,16 @@ def _native_profile(config, targets, distro):
                       or line == '# ' + symbol + ' is not set']
         if selections != [symbol + '=y']:
             raise ValueError('missing/duplicate required dependency: ' + package)
-    if lines.count(f'CONFIG_LIBCURL_{curl_tls}=y') != 1:
+    tls_prefix = 'CONFIG_LIBCURL_' + curl_tls
+    tls_selections = [line for line in lines if line.startswith(tls_prefix + '=')
+                      or line == '# ' + tls_prefix + ' is not set'
+                      or re.fullmatch(r'CONFIG_LIBCURL_(?:MBEDTLS|WOLFSSL|OPENSSL|GNUTLS|NOSSL)=[ym]', line)]
+    if tls_selections != [tls_prefix + '=y']:
         raise ValueError('unexpected libcurl TLS backend: expected ' + curl_tls)
     for package in ('usteer', 'luci-app-usteer', 'luci-i18n-usteer-zh-cn'):
         if any('CONFIG_PACKAGE_' + package + '=' + state in lines for state in ('y', 'm')):
             raise ValueError('Forbidden package: ' + package)
-    for symbol in ('CONFIG_KERNEL_DEVMEM', 'CONFIG_BUSYBOX_CONFIG_DEVMEM'):
+    for symbol in ('CONFIG_KERNEL_DEVMEM', 'CONFIG_BUSYBOX_CONFIG_DEVMEM', 'CONFIG_BUSYBOX_DEFAULT_DEVMEM'):
         if symbol + '=y' in lines:
             raise ValueError('Forbidden option: ' + symbol)
     devices = [line for line in lines if re.match(r'CONFIG_TARGET_.*_DEVICE_.*=[ym]$', line)]

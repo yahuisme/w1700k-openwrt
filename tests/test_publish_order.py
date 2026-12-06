@@ -507,8 +507,13 @@ export -f make docker_exec sudo git
     def test_real_fingerprint_failure_preserves_good_release_and_denies_download_save(self):
         outcomes, _, inventory, log = self.replay('fingerprint')
         self.assertEqual(outcomes['Validate and stage firmware'], 'success', log)
-        self.assertEqual(outcomes['Check download cache changes'], 'failure', log)
+        self.assertEqual(outcomes['Check download cache changes'], 'success', log)
         self.assertIn('unsupported linked download', log)
-        self.assertEqual(outcomes['Save download cache'], 'skipped', log)
+        self.assertIn('Download cache comparison failed; skipping its save.', log)
+        for name in ('Check download cache budget', 'Save download cache', 'Prune old download caches'):
+            self.assertEqual(outcomes[name], 'skipped', log)
+        for name in ('Save compiler cache', 'Save toolchain cache'):
+            self.assertEqual(outcomes[name], 'success', log)
+        self.assertIn(3, {item['id'] for item in inventory['entries']}, log)
         self.assertEqual(outcomes['Publish firmware and prune releases'], 'success', log)
         self.assertTrue(any(call[:2] == ['release', 'create'] for call in inventory['calls']), log)

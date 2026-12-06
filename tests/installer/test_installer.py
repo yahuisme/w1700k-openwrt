@@ -596,6 +596,14 @@ exec /bin/busybox dd "$@"
         self.assertEqual((self.root / 'tmp/factory-build/dsd.bin').read_bytes(), raw[0x400000:0x401000 - 1])
         self.assertEqual(self.calls, '', p.stdout)
 
+    def test_short_factory_blob_stops_before_ubi_mutation(self):
+        # A short final block can make dd exit successfully, even with fullblock.
+        self.put('dev/zero', bytes(65535))
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('Factory blob length must be 65536 bytes', result.stdout)
+        self.assertEqual(self.calls, '', result.stdout)
+
     def test_vendor_reads_are_byte_exact_and_take_one_bounded_block_each(self):
         raw = bytearray((self.root / 'dev/mtd0').read_bytes())
         pattern = bytes(range(256)) * 48
@@ -604,6 +612,10 @@ exec /bin/busybox dd "$@"
         self.put('dev/mtd0', raw)
         self.stub('dd', '''case " $* " in
   *" if=/dev/mtd0 "*) printf '%s\\n' "$*" >> /vendor-reads;;
+esac
+case "$1:$2" in
+  if=/dev/zero:of=/tmp/factory-build/factory.bin|if=/tmp/factory-build/eeprom.bin:of=/tmp/factory-build/factory.bin)
+    printf '%s\\n' "$*" >> /bulk-writes;;
 esac
 exec /bin/busybox dd "$@"
 ''')
@@ -618,6 +630,11 @@ exec /bin/busybox dd "$@"
                                      count='1', **{'if': '/dev/mtd0', 'of': '/tmp/factory-build/eeprom.bin'}),
                                  dict(iflag='skip_bytes,fullblock', bs='4096', skip=str(0x400000),
                                      count='1', **{'if': '/dev/mtd0', 'of': '/tmp/factory-build/dsd.bin'})])
+        bulk = [dict(token.split('=', 1) for token in line.split())
+                for line in (self.root / 'bulk-writes').read_text().splitlines()]
+        self.assertEqual([(row['bs'], row['count'], row['iflag']) for row in bulk],
+                         [('65536', '1', 'fullblock'), ('7680', '1', 'fullblock')])
+        self.assertEqual((self.root / 'dev/ubi0_2').stat().st_size, 65536)
 
     def test_wrong_layout_stops_before_raw_read(self):
         self.put("sys/class/mtd/mtd2/name", "firmware\n")

@@ -36,15 +36,14 @@ def download_files(root):
             yield path
 
 
-def fingerprint(root):
+def fingerprint(root, paths=None):
+    paths = sorted(download_files(root) if paths is None else paths)
     digest = hashlib.sha256()
-    count = 0
-    for path in sorted(download_files(root)):
+    for path in paths:
         with path.open('rb') as source:
             content = hashlib.file_digest(source, 'sha256')
         digest.update(json.dumps([str(path.relative_to(root)), content.hexdigest()]).encode())
-        count += 1
-    return {'digest': digest.hexdigest(), 'files': count}
+    return {'digest': digest.hexdigest(), 'files': len(paths)}
 
 
 def snapshot(root, state):
@@ -97,12 +96,11 @@ def changed(root, state, restored):
     except (OSError, ValueError) as exc:
         print(f'::warning::Download cache comparison unavailable; save disabled: {exc}', file=sys.stderr)
         return False
-    # A cold tree needs a seed regardless of content equality. Scan the
-    # entire inventory to keep type checks, but leave payload I/O to tar.
-    if not restored:
-        return sum(1 for _ in download_files(root)) > 0
-    current = fingerprint(root)
-    return current['files'] > 0 and current != before
+    # Validate the full inventory; when the count already decides the result,
+    # leave payload reads to the packer rather than hashing before packing.
+    paths = list(download_files(root))
+    return bool(paths) and (not restored or len(paths) != before['files']
+                            or fingerprint(root, paths) != before)
 
 
 def main():

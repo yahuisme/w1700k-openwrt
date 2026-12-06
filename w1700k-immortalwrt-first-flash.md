@@ -1,8 +1,10 @@
 # W1700K ImmortalWrt 首次刷机 / 完整重装（含救砖）
 
-首次刷机、救砖重装、从旧版或 OpenWrt 迁移时，先在原厂 U-Boot 中刷入 Chainloader，再启动 Installer 安装系统。无法进入原厂 U-Boot 时，本教程不适用。
+本教程适用于首次刷机、救砖重装，以及旧分区布局或布局不明的设备。先在原厂 U-Boot 中刷入 Chainloader，再启动 Installer 安装系统。无法进入原厂 U-Boot 时，本教程不适用。
 
 > 仅适用于 Quantum Fiber / Gemtek W1700K。首次刷机和完整重装都会清除原有系统与配置。刷写前确认型号，将本机原厂数据备份到电脑；刷写期间不要断电。
+
+**已使用兼容布局？** 如已安装修正版 Chainloader，且确认设备标识为 `gemtek,w1700k-ubi`、UBI2 兼容版本为 2.0，可用 `immortalwrt-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb` [按升级说明操作](README.md#日常升级)，无需重刷 Chainloader。从 OpenWrt 迁移时不保留配置；镜像校验失败时不要强制刷写。
 
 ## 1. 准备
 
@@ -17,8 +19,6 @@
 immortalwrt-airoha-an7581-gemtek_w1700k-ubi-chainload-uboot.itb
 immortalwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-installer.itb
 ```
-
-只有兼容的 ImmortalWrt 系统已安装修正版 Chainloader 且 UBI2 兼容版本为 2.0 时，才用 `immortalwrt-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb` 日常升级，无需重刷 Chainloader。**从 OpenWrt 迁移请按本教程完整重装，不要使用 sysupgrade。**
 
 ## 2. 连接与设置
 

@@ -12,21 +12,21 @@
 | --- | --- |
 | `chainload-uboot.itb` | 在原厂 U-Boot 中首次刷入或重刷 Chainloader |
 | `initramfs-installer.itb` | 由 Chainloader 启动，初始化或重建 UBI2 并安装完整系统 |
-| `squashfs-sysupgrade.itb` | 兼容的 ImmortalWrt UBI2 2.0 系统日常升级 |
+| `squashfs-sysupgrade.itb` | 兼容的 UBI2 2.0 系统升级，或从 OpenWrt 不保留配置迁移 |
 
 ## 首次刷机 / 完整重装（含救砖）
 
-首次刷机、救砖、从旧版或 OpenWrt 迁移，请按 [ImmortalWrt 刷机教程](w1700k-immortalwrt-first-flash.md) 操作：先在原厂 U-Boot 中刷入 Chainloader，再启动 Installer 安装系统。
+首次刷机、救砖，或设备使用旧分区布局、无法确认布局时，请按 [ImmortalWrt 刷机教程](w1700k-immortalwrt-first-flash.md) 操作：先在原厂 U-Boot 中刷入 Chainloader，再启动 Installer 安装系统。
 
 **此流程会清除原有系统与配置。无法进入原厂 U-Boot 时，本教程不适用。**
 
 ## 日常升级
 
-仅适用于已安装修正版 Chainloader、UBI2 兼容版本为 2.0 的兼容 ImmortalWrt 系统，无需重刷 Chainloader。**不要从 OpenWrt 使用 sysupgrade 跨发行版刷写。** 旧版或布局不明时，按上述教程完整重装。
+已安装修正版 Chainloader、确认使用 `gemtek,w1700k-ubi` 的 UBI2 2.0 布局时，OpenWrt 和 ImmortalWrt 都可使用下列升级方式，无需重刷 Chainloader。**从 OpenWrt 迁移到 ImmortalWrt 时，不保留配置，也不要整包恢复旧配置。**
 
 1. 备份当前配置，下载 ImmortalWrt 的 `squashfs-sysupgrade.itb`。
-2. 在 **系统 → 备份 / 升级** 上传镜像。建议取消勾选「保留配置」，这会清除现有设置。
-3. 校验通过后再升级，等待设备重启，期间不要断电。校验失败时不要强制刷写。
+2. 在 **系统 → 备份 / 升级** 上传镜像。从 OpenWrt 迁移时取消勾选「保留配置」；同发行版升级也建议不保留配置。
+3. 校验通过后再升级，等待设备重启，期间不要断电。SSH 可用 `sysupgrade -T -n <镜像路径>` 先测试，此命令不会刷写。**校验失败时不要强制刷写。**
 
 ## 特性
 

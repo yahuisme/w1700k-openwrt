@@ -90,6 +90,21 @@ class InstallerDocsTest(unittest.TestCase):
         self.assertIn('`chainload-uboot.itb` | 在原厂 U-Boot 中首次刷入或重刷 Chainloader |', readme)
         self.assertIn('## 日常升级\n', readme)
 
+    def test_from_openwrt_route_depends_on_layout_not_distribution(self):
+        readme = (ROOT / 'README.md').read_text()
+        full, upgrade = readme.split('## 日常升级\n', 1)
+        self.assertIn('旧分区布局、无法确认布局', full)
+        self.assertIn('`gemtek,w1700k-ubi` 的 UBI2 2.0 布局', upgrade)
+        self.assertIn('从 OpenWrt 迁移到 ImmortalWrt 时，不保留配置', upgrade)
+        self.assertIn('`sysupgrade -T -n <镜像路径>`', upgrade)
+        self.assertIn('校验失败时不要强制刷写', upgrade)
+        guide = (ROOT / GUIDE).read_text()
+        routing, _, _ = guide.partition('## 1. 准备\n')
+        self.assertIn('旧分区布局或布局不明', routing)
+        self.assertIn('README.md#日常升级', routing)
+        self.assertIn('从 OpenWrt 迁移时不保留配置', routing)
+        self.assertNotIn('不要使用 sysupgrade', guide)
+
 
 if __name__ == '__main__':
     unittest.main()

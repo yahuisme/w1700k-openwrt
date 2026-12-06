@@ -26,7 +26,7 @@ class ReadbackTests(unittest.TestCase):
                 patch.object(h.subprocess, 'run') as delete, \
                 patch.object(h.time, 'sleep') as sleep, \
                 contextlib.redirect_stdout(io.StringIO()) as log:
-            self.assertEqual(h.cleanup(TC, TC + 'new'), expected)
+            self.assertEqual(h.cleanup(TC, TC + 'new', '[2,3,4,5]'), expected)
         delete.assert_called_once_with(['gh', 'cache', 'delete', '2'], check=True)
         self.assertEqual(api.call_count, 1 + len(replies))
         self.assertEqual([c.args[0] for c in sleep.call_args_list], delays)
@@ -64,9 +64,35 @@ class ReadbackTests(unittest.TestCase):
     def test_retry_does_not_weaken_saved_key_or_deletion_checks(self):
         for after in ([], [entry(1, TC + 'new', size=0)],
                       [entry(1, TC + 'new', ref='refs/heads/other')],
+                      [entry(1, TC + 'changed'), entry(6, TC + 'new')],
                       [entry(1, TC + 'new'), entry(2, TC + 'old')]):
             with self.subTest(after=after):
                 self.replay([pages([], total=1), pages(after)], False, [2])
+
+    def test_only_new_id_can_confirm_a_save(self):
+        key = TC + 'new'
+        # The old ID was on another ref in the admission snapshot. A positive
+        # current-ref row alone does not establish that a save occurred.
+        entries = [entry(1, key), entry(2, TC + 'old')]
+        with patch.dict(os.environ, GITHUB_REF=REF), \
+                patch.object(h, 'inv', return_value=entries) as api, \
+                patch.object(h.subprocess, 'run') as delete, \
+                patch.object(h.time, 'sleep') as sleep, \
+                contextlib.redirect_stdout(io.StringIO()) as log:
+            self.assertFalse(h.cleanup(TC, key, '[1,2]'))
+            self.assertIn('no new positive-size cache ID', log.getvalue())
+        self.assertEqual(api.call_count, 3)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [2, 4])
+        delete.assert_not_called()
+
+    def test_missing_or_invalid_admission_ids_never_reads_or_deletes(self):
+        for before in ('', 'null', '{}', '[true]', '[0]'):
+            with self.subTest(before=before), patch.dict(os.environ, GITHUB_REF=REF), \
+                    patch.object(h, 'inv') as api, patch.object(h.subprocess, 'run') as delete, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertFalse(h.cleanup(TC, TC + 'new', before))
+                api.assert_not_called()
+                delete.assert_not_called()
 
     def test_download_predelete_readback_retries_without_redeleting(self):
         from test_cache_helper import DL
@@ -150,7 +176,7 @@ class ReadbackTests(unittest.TestCase):
                 patch.object(h.subprocess, 'run') as delete, \
                 patch.object(h.time, 'sleep') as sleep, \
                 contextlib.redirect_stdout(io.StringIO()):
-            self.assertFalse(h.cleanup(TC, TC + 'new'))
+            self.assertFalse(h.cleanup(TC, TC + 'new', '[2]'))
         api.assert_called_once()
         delete.assert_not_called()
         sleep.assert_not_called()

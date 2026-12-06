@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from test_defaults_cleanup import CALLER
 from workflow_fixture import build_job
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,7 +59,7 @@ class ProfileContract(unittest.TestCase):
 
     def test_migration_failure_is_not_marked_applied_by_boot(self):
         script = PROFILE / 'files/etc/uci-defaults/90-bridge-hw-offload'
-        for failure in ('read', 'delete', 'remove'):
+        for failure in ('read', 'delete', 'commit', 'fsync', 'remove'):
             with self.subTest(failure=failure):
                 # Only inert functions are invoked: never change the host's UCI/files.
                 wrapper = '''
@@ -71,10 +72,13 @@ uci() {
         '-q delete firewall.bridge_flow_offload')
             [ "$FAILURE" != delete ] || return 7
             ;;
+        'commit firewall') [ "$FAILURE" != commit ] ;;
         *) return 9 ;;
     esac
 }
 rm() { [ "$FAILURE" != remove ]; }
+sync() { :; }
+fsync() { [ "$*" = '/etc/config/firewall /etc/config' ] && [ "$FAILURE" != fsync ]; }
 if ( . "$1" ); then
     printf '%s\\n' APPLIED
 else
@@ -90,16 +94,71 @@ fi
         script = PROFILE / 'files/etc/uci-defaults/90-bridge-hw-offload'
         wrapper = '''
 uci() {
-    [ "$*" = '-q show firewall' ] || return 9
-    printf '%s\\n' 'firewall.defaults=defaults'
+    case "$*" in
+        '-q show firewall') printf '%s\\n' 'firewall.defaults=defaults' ;;
+        'commit firewall') return 0 ;;
+        *) return 9 ;;
+    esac
 }
 rm() { return 0; }
+fsync() { [ "$*" = '/etc/config/firewall /etc/config' ]; }
 if ( . "$1" ); then echo APPLIED; else echo RETRY; fi
 '''
         result = subprocess.run(['busybox', 'ash', '-c', wrapper, 'boot', str(script)],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, 'APPLIED\n', result.stderr)
+
+    def test_bridge_migration_retries_durability_after_named_commit(self):
+        script = PROFILE / 'files/etc/uci-defaults/90-bridge-hw-offload'
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            target = work / script.name
+            target.write_bytes(script.read_bytes())
+            # A commit can be visible to UCI before the file and rename are durable.
+            caller = CALLER.replace(' . /lib/functions/system.sh\n', '').replace('/etc/uci-defaults', '.')
+            wrapper = r'''
+uci() {
+    case "$*" in
+        '-q show firewall')
+            if [ -f staged ] || [ -f committed ]; then echo 'firewall.defaults=defaults'
+            else echo 'firewall.bridge_flow_offload=include'; fi ;;
+        '-q delete firewall.bridge_flow_offload') : > staged ;;
+        'commit firewall')
+            [ "$FAILURE" != commit ] || return 7
+            [ ! -f staged ] || { : > committed; command rm -f staged; } ;;
+        commit) return 0 ;;  # Bulk commit can mask a package failure.
+        *) return 9 ;;
+    esac
+}
+sync() { :; }
+fsync() {
+    [ "$*" = '/etc/config/firewall /etc/config' ] && [ -f committed ] || return 9
+    [ "$FAILURE" != fsync-file ] || return 7
+    : > file-flushed
+    [ "$FAILURE" != fsync-dir ] || return 7
+    : > durable
+}
+ls() { [ ! -f "$SCRIPT" ] || printf '%s\n' "$SCRIPT"; }
+rm() {
+    case "$*" in
+        "-f $SCRIPT") command rm -f -- "$SCRIPT" ;;
+        '-f /usr/share/bridge-flow-offload/apply-rules.sh '*)
+            [ -f durable ] || return 7
+            : > cleaned ;;
+    esac
+}
+''' + caller + '\nuci_apply_defaults\n'
+            for failure in ('commit', 'fsync-file', 'fsync-dir', ''):
+                result = subprocess.run(['busybox', 'ash', '-c', wrapper], cwd=work,
+                                        env=dict(os.environ, FAILURE=failure, SCRIPT=target.name),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((work / 'committed').exists(), failure != 'commit')
+                self.assertEqual(target.exists(), bool(failure))
+                self.assertEqual((work / 'file-flushed').exists(), failure in ('fsync-dir', ''))
+                self.assertEqual((work / 'durable').exists(), not failure)
+                self.assertEqual((work / 'cleaned').exists(), not failure)
 
     def test_union_migration_cleanup(self):
         text = (PROFILE / 'files/etc/uci-defaults/90-bridge-hw-offload').read_text()
@@ -120,9 +179,11 @@ uci() {
     case "$*" in
         '-q show firewall') printf '%s\n' 'firewall.bridge_flow_offload=include' ;;
         '-q delete firewall.bridge_flow_offload') printf '%s\n' "$*" ;;
+        'commit firewall') return 0 ;;
         *) return 9 ;;
     esac
 }
+fsync() { [ "$*" = '/etc/config/firewall /etc/config' ]; }
 '''
             for _ in range(2):
                 result = subprocess.run(['busybox', 'ash', '-c', wrapper + text], capture_output=True, text=True)

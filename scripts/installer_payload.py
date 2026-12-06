@@ -12,6 +12,7 @@ import zlib
 import libfdt
 
 FITBLK_PAGE_SIZE = 4096  # W1700K's arm64 kernel page size, not the NAND page size.
+CHAINLOADER_BOOTM_LEN = 128 * 1024 * 1024  # SYS_BOOTM_LEN for Airoha ARM64 U-Boot.
 
 def verify_fit(path, *, kind='sysupgrade'):
     """Check all hashes and the references required by this image's role."""
@@ -146,14 +147,14 @@ def verify_embedded(path, expected):
     # Keep only the already-hashed inline kernel, not either whole FIT buffer.
     compressed = _verify_fit(path, 'installer', embedded=True)
     try:
-        # Bound unexpected compression expansion; normal current images are <80 MiB.
+        # Read one byte past the boot budget so an exact fit can reach EOF.
         decoder = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
-        data = decoder.decompress(compressed, max_length=256 * 1024 * 1024)
+        data = decoder.decompress(compressed, max_length=CHAINLOADER_BOOTM_LEN + 1)
         del compressed
     except lzma.LZMAError as error:
         raise ValueError('Invalid installer kernel compression') from error
-    if len(data) == 256 * 1024 * 1024:
-        raise ValueError('Installer expanded kernel exceeds verification limit')
+    if len(data) > CHAINLOADER_BOOTM_LEN:
+        raise ValueError('Installer expanded kernel exceeds Chainloader boot limit')
     if not decoder.eof:
         raise ValueError('Truncated installer kernel compression')
     def header_at(position):

@@ -135,7 +135,7 @@ class ToolchainArchiveTests(unittest.TestCase):
         self.assertIn('hit=true\n', self.cli().stdout)
         (self.root / 'staging_dir' / NATIVE[0]).rename(self.root / 'staging_dir' / NATIVE[1])
         result = self.pack()
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
         self.assertIn('mismatched toolchain artifact roots', result.stderr)
         self.assertEqual(list(self.archive.iterdir()), [])
 
@@ -147,18 +147,27 @@ class ToolchainArchiveTests(unittest.TestCase):
 while [ "$1" != -cf ]; do shift; done
 printf partial > "$2"
 printf 'fixture tar failure' >&2
-exit 17
+exit "$TAR_STATUS"
 ''')
         tar.chmod(0o755)
         for kind in ('toolchain', 'dl', 'ccache'):
-            with self.subTest(kind=kind):
-                result = subprocess.run([sys.executable, str(SCRIPT.with_name('cache.py')),
-                                         kind, str(self.root), str(self.archive), 'matched'],
-                                        text=True, capture_output=True,
-                                        env=dict(os.environ, PATH=f'{self.base}:{os.environ["PATH"]}'))
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn('fixture tar failure', result.stderr)
-                self.assertEqual(list(self.archive.iterdir()), [])
+            for tar_status, pack_status in ((1, 42), (2, 1)):
+                with self.subTest(kind=kind, tar_status=tar_status):
+                    result = subprocess.run([sys.executable, str(SCRIPT.with_name('cache.py')),
+                                             kind, str(self.root), str(self.archive), 'matched'],
+                                            text=True, capture_output=True,
+                                            env=dict(os.environ, PATH=f'{self.base}:{os.environ["PATH"]}',
+                                                     TAR_STATUS=str(tar_status)))
+                    self.assertEqual(result.returncode, pack_status, result.stdout + result.stderr)
+                    self.assertIn('fixture tar failure', result.stderr)
+                    self.assertEqual(list(self.archive.iterdir()), [])
+
+    def test_archive_cleanup_error_is_not_a_pack_rejection(self):
+        # A bad filesystem object at the output boundary must not be skipped.
+        (self.archive / 'toolchain.tar.zst').mkdir()
+        result = self.pack()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('IsADirectoryError', result.stderr)
 
     def test_source_member_is_rejected_before_extraction(self):
         (self.root / '.config').write_text('original')

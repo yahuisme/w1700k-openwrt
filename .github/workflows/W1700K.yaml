@@ -173,7 +173,9 @@ jobs:
             cd "$DK_OPENWRT"
             umask 022
             git config --global tar.umask 0022
-            make download -j8
+            # Native download joins recursive makes with semicolons. Fail on
+            # the first child error, without changing its prerequisites or shell.
+            make download -j8 V=s --eval="\$(if \$(filter 0,\$(MAKELEVEL)),download: private .SHELLFLAGS := -ec)"
           '
         }
         matched=${RESTORED_DL_KEY:-}
@@ -260,15 +262,25 @@ jobs:
     - name: Prepare build caches
       id: cc_budget
       run: |
-        docker_exec DK python3 /cache-scripts/cache.py ccache /ghcache /ccarchive unused
+        pack_cache() {
+          local kind=$1 root=$2 dir=$3 key=$4 status
+          docker_exec DK python3 /cache-scripts/cache.py "$kind" "$root" "/$dir" "$key" && return 0
+          status=$?
+          # The packer returns 42 only after removing the unusable candidate.
+          # Unexpected Docker, filesystem and cleanup failures remain fatal.
+          [ "$status" -eq 42 ] || return "$status"
+          case "$kind" in
+            toolchain) sudo rm -f -- "$dir/toolchain.tar.zst" "$dir/toolchain.tar.gz" "$dir/key" ;;
+            *) sudo rm -f -- "$dir/$kind.tar.gz" ;;
+          esac || return
+          echo "::warning::${kind} cache archive unavailable; skipping its save."
+        }
+        pack_cache ccache /ghcache ccarchive unused
         if [ '${{ steps.tc_restore.outputs.hit }}' != true ] && [ '${{ steps.tc_restore.outputs.poisoned }}' != true ]; then
-          docker_exec DK python3 /cache-scripts/cache.py toolchain "$DK_OPENWRT" /tcarchive '${{ steps.inputs.outputs.key }}'
+          pack_cache toolchain "$DK_OPENWRT" tcarchive '${{ steps.inputs.outputs.key }}'
         fi
         if [ '${{ steps.dl_changed.outputs.save }}' = true ]; then
-          if ! docker_exec DK python3 /cache-scripts/cache.py dl /dlcache /dlarchive unused; then
-            sudo rm -f -- dlarchive/dl.tar.gz
-            echo '::warning::Download cache archive unavailable; skipping its save.'
-          fi
+          pack_cache dl /dlcache dlarchive unused
         fi
         sudo chown -R "$(id -u):$(id -g)" tcarchive ccarchive dlarchive
         # Retire confirmed rolling compiler generations before admitting toolchain.
@@ -279,7 +291,7 @@ jobs:
       with: {path: ccarchive, key: '${{ steps.gh.outputs.cache-primary-key }}'}
     - name: Prune old compiler caches
       if: steps.cc_budget.outputs.save == 'true'
-      run: python3 scripts/cache_helper.py cleanup '${{ env.CC_PREFIX }}' '${{ steps.gh.outputs.cache-primary-key }}'
+      run: python3 scripts/cache_helper.py cleanup '${{ env.CC_PREFIX }}' '${{ steps.gh.outputs.cache-primary-key }}' '${{ steps.cc_budget.outputs.before-ids }}'
     - name: Check toolchain cache budget
       id: tc_budget
       if: steps.tc_restore.outputs.hit != 'true' && steps.tc_restore.outputs.poisoned != 'true'
@@ -290,7 +302,7 @@ jobs:
       with: {path: tcarchive, key: '${{ steps.inputs.outputs.key }}'}
     - name: Prune old toolchain caches
       if: steps.tc_budget.outputs.save == 'true'
-      run: python3 scripts/cache_helper.py cleanup '${{ env.TC_PREFIX }}' '${{ steps.inputs.outputs.key }}'
+      run: python3 scripts/cache_helper.py cleanup '${{ env.TC_PREFIX }}' '${{ steps.inputs.outputs.key }}' '${{ steps.tc_budget.outputs.before-ids }}'
     - name: Check bootstrap cache budget
       id: tb_budget
       if: steps.tc_restore.outputs.hit != 'true' && steps.tb_restore.outputs.hit != 'true' && steps.tb_restore.outputs.poisoned != 'true'
@@ -311,7 +323,7 @@ jobs:
       if: steps.tb_budget.outputs.save == 'true'
       env:
         BOOTSTRAP_KEY: ${{ steps.tb_inputs.outputs.key }}
-      run: python3 scripts/cache_helper.py cleanup '${{ env.TB_PREFIX }}' "$BOOTSTRAP_KEY"
+      run: python3 scripts/cache_helper.py cleanup '${{ env.TB_PREFIX }}' "$BOOTSTRAP_KEY" '${{ steps.tb_budget.outputs.before-ids }}'
     - name: Check download cache budget
       id: dl_budget
       if: steps.dl_changed.outputs.save == 'true'
@@ -322,7 +334,7 @@ jobs:
       with: {path: dlarchive, key: '${{ steps.dl.outputs.cache-primary-key }}'}
     - name: Prune old download caches
       if: steps.dl_budget.outputs.save == 'true'
-      run: python3 scripts/cache_helper.py cleanup '${{ env.DL_PREFIX }}' '${{ steps.dl.outputs.cache-primary-key }}'
+      run: python3 scripts/cache_helper.py cleanup '${{ env.DL_PREFIX }}' '${{ steps.dl.outputs.cache-primary-key }}' '${{ steps.dl_budget.outputs.before-ids }}'
 
     - name: Build installer
       id: installer
@@ -341,10 +353,9 @@ jobs:
         for suffix in squashfs-sysupgrade initramfs-installer chainload-uboot; do
           install -t firmware "openwrt_bin/targets/airoha/an7581/${SYSTEM}-airoha-an7581-gemtek_w1700k-ubi-${suffix}.itb"
         done
-        install -t firmware openwrt_bin/targets/airoha/an7581/profiles.json
         install -m 0644 accepted-images.json firmware/accepted-images.json
         acceptance=$(sha256sum firmware/accepted-images.json)
-        revision=$(jq -er '.version_code | capture("^(?<revision>r[0-9]+)-[0-9a-f]+$").revision' firmware/profiles.json)
+        revision=$(jq -er '.version_code | capture("^(?<revision>r[0-9]+)-[0-9a-f]+$").revision' openwrt_bin/targets/airoha/an7581/profiles.json)
         timestamps=$(TZ=Asia/Hong_Kong date +'%y.%m.%d_%H.%M.%S|%Y-%m-%d %H:%M:%S %Z')
         IFS='|' read -r stamp build_time <<< "$timestamps"
         VERSION="W1700K-${DISTRO_TITLE}-${revision}-${stamp}"

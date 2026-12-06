@@ -14,6 +14,7 @@ TB = h.BOOTSTRAP_PREFIX
 class DownloadReplacementTests(unittest.TestCase):
     archive: Path
     base: Path
+    env: dict[str, str]
     out: Path
     setUp = safety.HelperTests.setUp
     reset = safety.HelperTests.reset
@@ -101,6 +102,20 @@ class DownloadReplacementTests(unittest.TestCase):
         self.assertFalse(self.admit(4_000_000_000), self.log)
         self.assertIn('already exists', self.log)
         self.assertEqual(self.deletes(), [])
+
+    def test_candidate_visible_after_predelete_still_denies_admission(self):
+        from unittest.mock import patch
+        seed = entry(1, DL + 'old', 4_000_000_000 + h.HEADROOM)
+        protected = entry(2, TC + 'seed', 3_000_000_000)
+        exact = dict(entry(3, DL + 'new'), version='other-wrapper')
+        with self.archive.open('wb') as out:
+            out.truncate(4_000_000_000)
+        with patch.dict('os.environ', self.env), \
+                patch.object(h, 'inv', side_effect=[[seed, protected], [protected, exact]]), \
+                patch.object(h.subprocess, 'run') as delete:
+            self.assertFalse(h.admit(DL, self.archive, DL + 'new', replace=True))
+        delete.assert_called_once_with(['gh', 'cache', 'delete', '1'], check=True)
+        self.assertEqual(self.out.read_text(), 'save=false\n')
 
     def test_inventory_failure_or_malformed_pages_never_deletes(self):
         entries = [entry(1, DL+'old', 4_000_000_000), entry(2, TC+'seed', 3_000_000_000)]

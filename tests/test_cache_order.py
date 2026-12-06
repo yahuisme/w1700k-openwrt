@@ -89,7 +89,8 @@ class CacheOrderTests(unittest.TestCase):
                                       else 'download replacement cannot fit', log)
 
     def run_tail(self, entries, warm=False, cc: int | None = 535453831,
-                 tc: int | None = 1575367741, fault='', fail_reads=(), delay=0, dl=100, tb=None):
+                 tc: int | None = 1575367741, fault='', fail_reads=(), delay=0, dl=100, tb=None,
+                 restore_warning: bool = False):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             (base / 'scripts').symlink_to(ROOT / 'scripts')
@@ -122,6 +123,16 @@ class CacheOrderTests(unittest.TestCase):
                           'steps.tb_inputs.outputs.key': TB + 'new'}
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ['PATH'],
                        MOCK_STATE=str(state), GITHUB_REF='refs/heads/main', GITHUB_OUTPUT=str(base / 'output'))
+            if restore_warning:
+                # A v6 transfer/extract warning can return success without a matched key.
+                result = subprocess.run(['python3', 'scripts/cache_recovery.py', 'restore',
+                                         'toolchain', 'source', 'raw-restore', TC + 'new',
+                                         '--restored', '', '--outcome', 'success'],
+                                        cwd=base, env=env, text=True, capture_output=True, check=True)
+                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\npoisoned=false\n')
+                for line in result.stdout.splitlines():
+                    k, v = line.split('=', 1)
+                    values[f'steps.tc_restore.outputs.{k}'] = v
             def resolve(expr):
                 if expr.startswith('hashFiles('):
                     return 'present' if (base / expr.split("'")[1]).exists() else ''
@@ -142,10 +153,16 @@ class CacheOrderTests(unittest.TestCase):
                 if 'run' in step:
                     text = re.sub(r'\$\{\{\s*(.*?)\s*\}\}', lambda m: resolve(m[1]), step['run'])
                     # Archives are sparse fixtures; run the real admission/cleanup.
-                    text = 'docker_exec() { :; }; sudo() { :; };\n' + text
+                    text = '''docker_exec() {
+  if [ "$FAULT" = "pack-$4" ]; then
+    echo "fixture $4 pack rejection" >&2
+    return 42
+  fi
+}; sudo() { if [ "$1" = rm ]; then shift; command rm "$@"; fi; };\n''' + text
                     step_env = dict(env, **{k: re.sub(r'\$\{\{\s*(.*?)\s*\}\}', lambda m: resolve(m[1]), v)
                                             for k, v in step.get('env', {}).items()})
-                    result = subprocess.run(['bash', '-eo', 'pipefail', '-c', text], cwd=base, env=step_env, text=True, capture_output=True)
+                    result = subprocess.run(['bash', '-e', '-c', text], cwd=base,
+                                            env=dict(step_env, FAULT=fault), text=True, capture_output=True)
                     logs.append(step['name'] + '\n' + result.stdout + result.stderr)
                     successful = result.returncode == 0
                     if step.get('id') and (base / 'output').exists():
@@ -161,7 +178,7 @@ class CacheOrderTests(unittest.TestCase):
                         successful = False
                         continue
                     s = json.loads(state.read_text())
-                    if fault != 'warning':
+                    if fault not in ('warning', 'warning-' + kind):
                         size = ((535186562 if cc == 535453831 else cc) if kind == 'cc'
                                 else tc if kind == 'tc' else tb if kind == 'tb' else dl)
                         assert size is not None
@@ -261,6 +278,17 @@ class CacheOrderTests(unittest.TestCase):
                 self.assertEqual({row['key'] for row in state['entries']},
                                  {CC + 'new', TC + 'new', DL + 'new'})
 
+    def test_failed_pack_only_skips_that_tiers_candidate(self):
+        for pack, tier in (('ccache', 'cc'), ('toolchain', 'tc')):
+            with self.subTest(pack=pack):
+                prefix = MATRIX[tier]
+                saves, state, log = self.run_tail([entry(1, prefix + 'old')],
+                                                  fault='pack-' + pack, tb=100)
+                self.assertIn(f'fixture {pack} pack rejection', log)
+                self.assertEqual(saves, [k for k in ('cc', 'tc', 'tb', 'dl') if k != tier], log)
+                self.assertIn(1, {e['id'] for e in state['entries']}, log)
+                self.assertFalse(any(c[:2] == ['cache', 'delete'] for c in state['calls']), log)
+
     def test_budget_denial_allows_smaller_later_candidate(self):
         saves, _, log = self.run_tail([entry(1, 'legacy', 8600000000)], cc=1500000000, tc=100)
         self.assertEqual(saves, ['tc', 'dl'], log)
@@ -270,15 +298,15 @@ class CacheOrderTests(unittest.TestCase):
                 self.assertEqual(saves, ['cc', 'dl'], log)
 
     def test_missing_archive_and_admission_api_failure_can_continue(self):
-        for options in ({'cc': None}, {'fail_reads': [1]}):
-            saves, _, log = self.run_tail([], **options)
+        for cc, fail_reads in ((None, ()), (535453831, (1,))):
+            saves, _, log = self.run_tail([], cc=cc, fail_reads=fail_reads)
             self.assertEqual(saves, ['tc', 'dl'], log)
 
     def test_upload_and_cleanup_failures_fail_closed(self):
-        for options in ({'fault': 'zero'}, {'fault': 'wrong_ref'}, {'fault': 'action_failure'},
-                        {'fail_reads': [2]}, {'fail_reads': [3]}, {'fault': 'delete'}):
-            with self.subTest(options=options):
-                saves, _, log = self.run_tail(REAL, **options)
+        for fault, fail_reads in (('zero', ()), ('wrong_ref', ()), ('action_failure', ()),
+                                  ('', (2,)), ('', (3,)), ('delete', ())):
+            with self.subTest(fault=fault, fail_reads=fail_reads):
+                saves, _, log = self.run_tail(REAL, fault=fault, fail_reads=fail_reads)
                 self.assertEqual(saves, ['cc'], log)
                 self.assertNotIn('Check toolchain cache budget', log)
 
@@ -292,6 +320,19 @@ class CacheOrderTests(unittest.TestCase):
         self.assertEqual(saves, ['tc'], log)
         self.assertNotIn('Check download cache budget', log)
         self.assertEqual(state['entries'], [])
+
+    def test_warning_only_restore_with_existing_exact_key_denies_attempt_without_pruning(self):
+        seed = entry(1, TC + 'old')
+        exact_other_version = dict(entry(2, TC + 'new'), version='older-wrapper-version')
+        for existing in (None, exact_other_version):
+            with self.subTest(existing=existing):
+                entries = [seed] + ([existing] if existing else [])
+                saves, state, log = self.run_tail(entries, fault='warning-tc',
+                                                  restore_warning=True, tb=100)
+                self.assertEqual(saves, ['cc', 'tb', 'dl'] if existing else ['cc', 'tc'], log)
+                self.assertTrue({e['id'] for e in entries} <= {e['id'] for e in state['entries']})
+                self.assertFalse(any(c[:2] == ['cache', 'delete'] for c in state['calls']), log)
+                self.assertIn('candidate key already exists' if existing else 'cleanup unverified', log)
 
     def test_warm_inventory_preserves_retired_oc_and_other_refs(self):
         entries = [entry(1, TC + 'new', 1564072318),

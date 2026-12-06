@@ -4,7 +4,7 @@
 
 ## 固件下载
 
-从 [ImmortalWrt Releases](https://github.com/yahuisme/w1700k-openwrt/releases?q=W1700K-ImmortalWrt-) 下载。首次刷机或完整重装所用的两个镜像必须来自同一 Release。
+从 [ImmortalWrt Releases](https://github.com/yahuisme/w1700k-immortalwrt/releases?q=W1700K-ImmortalWrt-) 下载。首次刷机或完整重装所用的两个镜像必须来自同一 Release。
 
 每个 Release 提供三个镜像，按文件名后缀区分用途：
 
@@ -70,6 +70,6 @@ Aurora 主题、配置应用和中文包可通过作者的签名 APK 源更新�
 
 ## 构建与发布
 
-每日构建 ImmortalWrt，也可手动运行 [Actions](https://github.com/yahuisme/w1700k-openwrt/actions/workflows/W1700K.yaml)。正式发布仅保留最新一版，不再构建或发布 OpenWrt。
+每日构建 ImmortalWrt，也可手动运行 [Actions](https://github.com/yahuisme/w1700k-immortalwrt/actions/workflows/W1700K.yaml)。正式发布仅保留最新一版，不再构建或发布 OpenWrt。
 
 [补丁说明与来源](user/w1700k-patches/SOURCES.md)

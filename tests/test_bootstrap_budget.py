@@ -26,10 +26,11 @@ class BootstrapBudgetTests(unittest.TestCase):
 
     env: dict
     log: str
+    out: Path
 
-    def cleanup(self, key=TB + 'new', prefix=TB):
+    def cleanup(self, key=TB + 'new', prefix=TB, before='[1]'):
         with patch.dict(os.environ, self.env), patch.object(h.time, 'sleep'):
-            return h.cleanup(prefix, key)
+            return h.cleanup(prefix, key, before)
 
     def test_bootstrap_admit_then_verified_save_prunes_only_own_branch(self):
         self.assertEqual(h.owner(TB + 'new'), TB)
@@ -45,8 +46,9 @@ class BootstrapBudgetTests(unittest.TestCase):
         # Upload visibility is simulated only after admission; cleanup uses the
         # real helper's API readback and the fixture's stateful delete command.
         new = entry(8, TB + 'new', 1_000_000_000 + h.HEADROOM)
+        before = self.out.read_text().splitlines()[-2].removeprefix('before-ids=')
         self.reset(inventory + [new])
-        self.assertTrue(self.cleanup())
+        self.assertTrue(self.cleanup(before=before))
         self.assertEqual(self.deletes(), [['cache', 'delete', '1']])
         self.assertEqual(self.snapshot()['entries'], inventory[1:] + [new])
         self.assertEqual(self.snapshot()['reads'], 2)

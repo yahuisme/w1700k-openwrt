@@ -38,7 +38,7 @@ install_cc() {
 make() {
     case "$1" in
         download)
-            [ "$*" = 'download -j8' ] || return 97
+            [ "$*" = 'download -j8 V=s --eval=$(if $(filter 0,$(MAKELEVEL)),download: private .SHELLFLAGS := -ec)' ] || return 97
             [ "$(umask)" = "$EXPECTED_UMASK" ] || return 96
             if [ "$EXPECTED_UMASK" = 0022 ]; then [ -f "$DK_OPENWRT/tar-umask" ] || return 95; fi
             printf 'download\n' >> "$LOG"
@@ -67,6 +67,51 @@ export -f docker_exec install_cc make python3 git
 
 
 class DownloadWorkflowTests(unittest.TestCase):
+    def test_native_serial_subdownloads_report_failures_and_hash_mismatches(self):
+        # Pinned ImmortalWrt include/toplevel.mk uses a semicolon-joined recipe.
+        # Model its recursive download calls, not the status of aggregate make.
+        makefile = r'''
+DOWNLOAD_DIRS = tools/download toolchain/download package/download target/download
+SUBMAKE = $(MAKE) -f Child.mk download TARGET=
+download:
+	@+$(foreach dir,$(DOWNLOAD_DIRS),$(SUBMAKE)$(dir);)
+'''
+        child = r'''
+download:
+	@printf '%s\n' '$(TARGET)' >> calls
+	@false; true
+	@if [ '$(TARGET)' = 'toolchain/download' ] && [ -f fault ]; then \
+	  if [ '$(MODE)' = 'mismatch' ]; then \
+	    rm fault; \
+	    [ '$(V)' != s ] || echo 'Hash of the local file fixture.tar does not match (file: aa, requested: bb) - deleting download.' >&2; \
+	  fi; \
+	  exit 19; \
+	fi
+'''
+        order = ['tools/download', 'toolchain/download', 'package/download', 'target/download']
+        download = step('Download sources')
+        stubs = 'docker_exec() { shift; "$@"; }; git() { :; }; export -f git\n'
+        for mode, expected, accepted in (('ok', order, 'matched-key=dl-fixture\n'),
+                                         ('failure', order[:2], ''),
+                                         ('mismatch', order[:2] + order, 'matched-key=\n')):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'Makefile').write_text(makefile)
+                (root / 'Child.mk').write_text(child)
+                if mode != 'ok':
+                    (root / 'fault').touch()
+                outputs = root / 'outputs'
+                outputs.touch()
+                values = {'steps.dl_restore.outputs.matched-key': 'dl-fixture'}
+                result = subprocess.run(['bash', '-e', '-c', stubs + download['run']], cwd=root,
+                                        env=dict(os.environ, DK_OPENWRT=tmp, GITHUB_OUTPUT=str(outputs),
+                                                 MODE=mode, **render_env(download, values)),
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 2 if mode == 'failure' else 0,
+                                 result.stdout + result.stderr)
+                self.assertEqual((root / 'calls').read_text().splitlines(), expected)
+                self.assertEqual(outputs.read_text(), accepted)
+
     def test_download_is_after_all_restores_before_compile(self):
         source = step('inputs')
         self.assertNotIn('make download', source['run'])

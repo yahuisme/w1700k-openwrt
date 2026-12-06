@@ -74,12 +74,13 @@ class InstallerAcceptance(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 raw = record.read_bytes()
                 accepted = json.loads(raw)
-                entries = accepted['images'] if isinstance(accepted, dict) else accepted
+                self.assertIsInstance(accepted, dict)
+                self.assertEqual(accepted['version'], 1)
+                entries = accepted['images']
                 self.assertEqual({row['name'] for row in entries},
                                  set(json.loads((ROOT / 'user/default/build.json').read_text())['images']))
                 binding = hashlib.sha256(raw).hexdigest()
-                if not isinstance(accepted, dict):
-                    self.assertEqual(result.stdout.strip(), binding)
+
                 stage = base / 'firmware'
                 stage.mkdir()
                 for row in entries:
@@ -95,15 +96,38 @@ class InstallerAcceptance(unittest.TestCase):
                     record.write_text(json.dumps(accepted))
                     binding = hashlib.sha256(record.read_bytes()).hexdigest()
                     next(stage.iterdir()).unlink()
-                if isinstance(accepted, dict):
-                    verify = [sys.executable, str(ROOT / 'scripts/verify_staged.py'),
-                              str(stage), str(record), binding]
-                else:
-                    verify = [sys.executable, str(ROOT / 'scripts/staged_firmware.py'),
-                              str(record), binding, *map(str, stage.glob('*.itb'))]
+                verify = [sys.executable, str(ROOT / 'scripts/verify_staged.py'),
+                          str(stage), str(record), binding]
                 checked = subprocess.run(verify, capture_output=True, text=True,
                                          env=dict(os.environ, DK_PROFILE='/bld/user/default'))
                 self.assertEqual(checked.returncode == 0, not corrupt, checked.stderr)
+
+    def test_finalize_requires_matching_native_source_commit(self):
+        from scripts.validate_firmware import finalize
+        system = json.loads((ROOT / 'user/default/build.json').read_text())['system']
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            target, data, _ = self.fixture(base)
+            args = (base / '.config', base / 'openwrt_bin/targets', system)
+            images = finalize(*args)['images']
+            assert isinstance(images, list)
+            self.assertEqual(len(images), 3)
+            native = target / 'profiles.json'
+            metadata = target / 'installer.json'
+            original = json.loads(metadata.read_text())
+            different = ('0' if original['source'][0] != '0' else '1') + original['source'][1:]
+            metadata.write_text(json.dumps(dict(original, source=different)))
+            with self.assertRaisesRegex(ValueError, 'installer source commit differs from native profiles.json'):
+                finalize(*args)
+            metadata.write_text(json.dumps(original))
+            for invalid in (None, '0' * 39, 10**39):
+                with self.subTest(invalid=invalid):
+                    changed = dict(data, git_commit=invalid)
+                    if invalid is None:
+                        changed.pop('git_commit')
+                    native.write_text(json.dumps(changed))
+                    with self.assertRaisesRegex(ValueError, 'missing/invalid native source commit'):
+                        finalize(*args)
 
     def test_finalize_rejects_unproven_installer_and_chainloader(self):
         from validate_firmware import finalize

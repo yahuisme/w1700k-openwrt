@@ -5,10 +5,13 @@ FIREWALL="$(uci -q show firewall)" || exit 1
 if printf '%s\n' "$FIREWALL" | grep -q '^firewall\.bridge_flow_offload='; then
     uci -q delete firewall.bridge_flow_offload || exit 1
 fi
+# UCI show also sees pending changes. Check the commit, file and rename even
+# if the section is already absent: a previous attempt may not be durable.
+uci commit firewall || exit 1
+fsync /etc/config/firewall /etc/config || exit 1
 rm -f /usr/share/bridge-flow-offload/apply-rules.sh \
     /etc/hotplug.d/iface/51-bridge-flow-offload \
     /etc/hotplug.d/iface/51-bridge-hw-offload \
     /etc/hotplug.d/net/50-bridge-hw-offload \
     /usr/share/nftables.d/ruleset-post/30-bridge-offload.nft || exit 1
-# The normal boot runner commits UCI after all defaults scripts.
 exit 0

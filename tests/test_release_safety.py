@@ -48,11 +48,12 @@ class ReleaseTests(unittest.TestCase):
         manifest = output / (IMAGE.removesuffix('-squashfs-sysupgrade.itb') + '.manifest')
         manifest.write_text('kmod-crypto-hw-eip93 - 6.18.60-r1\nkmod-crypto-cbc - 6.18.60-r1\n')
         (output / IMAGE).write_bytes(b'fixture-not-firmware')
-        data = {'target': 'airoha/an7581', 'version_code': 'r123-abcdef', 'profiles': {
+        source, chain = installer_fixture(base, output, IMAGE)
+        data = {'target': 'airoha/an7581', 'version_code': 'r123-abcdef', 'git_commit': source, 'profiles': {
             'gemtek_w1700k-ubi': {'supported_devices': ['gemtek,w1700k-ubi'],
                 'titles': [{'vendor': 'Gemtek', 'model': 'W1700K', 'variant': 'UBI'}],
                 'images': [{'name': IMAGE, 'type': 'sysupgrade', 'filesystem': 'squashfs', 'size': 20,
-                            'sha256': hashlib.sha256(b'fixture-not-firmware').hexdigest()}, installer_fixture(base, output, IMAGE)]}}}
+                            'sha256': hashlib.sha256(b'fixture-not-firmware').hexdigest()}, chain]}}}
         (output / 'profiles.json').write_text(json.dumps(data))
         return output, data
 
@@ -89,6 +90,18 @@ class ReleaseTests(unittest.TestCase):
                                   (base / 'firmware/release-notes.md').read_text())
                     self.assertEqual((base / 'date-calls').read_text(), 'read\n')
 
+    def test_stage_rejects_source_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            output, data = self.fixture(base)
+            data['git_commit'] = ('0' if data['git_commit'][0] != '0' else '1') + data['git_commit'][1:]
+            (output / 'profiles.json').write_text(json.dumps(data))
+            result = self.stage(base)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('installer source commit differs from native profiles.json', result.stderr)
+            self.assertFalse((base / 'firmware').exists())
+            self.assertFalse((base / 'output').exists())
+
     def test_usteer_selection_contract(self):
         packages = ('usteer', 'luci-app-usteer', 'luci-i18n-usteer-zh-cn')
         for package in packages:
@@ -111,10 +124,12 @@ class ReleaseTests(unittest.TestCase):
 
     def test_required_dependencies_are_enforced_at_formal_and_stage_gates(self):
         from scripts.validate_firmware import validate, finalize
-        packages = ('curl', APK, WPAD, 'kmod-nft-tproxy', 'kmod-tun', 'kmod-inet-diag', 'kmod-netlink-diag')
+        packages = ('curl', APK, WPAD, 'kmod-nft-tproxy', 'kmod-tun', 'kmod-inet-diag', 'kmod-netlink-diag',
+                    'luci-app-wifi7', 'luci-i18n-wifi7-zh-cn')
         for package in packages:
             symbol = 'CONFIG_PACKAGE_' + package
             selected = symbol + '=y\n'
+            label = 'application' if package.startswith('luci-') else 'dependency'
             states = {
                 'y': selected,
                 'absent': '',
@@ -137,12 +152,12 @@ class ReleaseTests(unittest.TestCase):
                         if state == 'y':
                             self.assertTrue(checker(config, base / 'openwrt_bin/targets', MATRIX['system'])['images'])
                         else:
-                            with self.assertRaisesRegex(ValueError, 'required dependency: ' + package):
+                            with self.assertRaisesRegex(ValueError, f'required {label}: {package}'):
                                 checker(config, base / 'openwrt_bin/targets', MATRIX['system'])
                     result = self.stage(base)
                     self.assertEqual(result.returncode == 0, state == 'y', result.stdout + result.stderr)
                     if state != 'y':
-                        self.assertIn('required dependency: ' + package, result.stderr)
+                        self.assertIn(f'required {label}: {package}', result.stderr)
                         self.assertFalse((base / 'firmware').exists())
 
     def test_required_user_packages_cannot_be_omitted(self):

@@ -379,7 +379,7 @@ load_upgrade_helpers() {
   command -v nand_find_volume >/dev/null || die "Missing upgrade helper: nand_find_volume"
 }
 
-install_write_openwrt() {
+install_write_fit() {
   # On freshly formatted UBI, nand_upgrade_fit creates the full-size fit
   # volume after ubootenv, ubootenv2, factory and recovery (IDs 0 through 3).
   export CI_KERNPART=fit CI_UBIPART=ubi
@@ -427,7 +427,7 @@ install_write_factory "$FACTORY_BIN"
 stage "write recovery"
 install_write_recovery "$RECOVERY_IMAGE"
 stage "write fit"
-install_write_openwrt "$SYSUPGRADE_IMAGE"
+install_write_fit "$SYSUPGRADE_IMAGE"
 
 stage "final sync"
 log "Sync starting; do not power off."

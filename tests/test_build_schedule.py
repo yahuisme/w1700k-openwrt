@@ -33,7 +33,7 @@ class BuildScheduleTests(unittest.TestCase):
 
     def test_readme_describes_daily_builds_without_a_time(self):
         readme = (ROOT / 'README.md').read_text()
-        link = 'https://github.com/yahuisme/w1700k-openwrt/actions/workflows/W1700K.yaml'
+        link = 'https://github.com/yahuisme/w1700k-immortalwrt/actions/workflows/W1700K.yaml'
         line, = (line for line in readme.splitlines() if link in line)
         self.assertTrue(line.startswith('每日构建'), line)
         self.assertNotRegex(line, r'\d{1,2}[:：]\d{2}')

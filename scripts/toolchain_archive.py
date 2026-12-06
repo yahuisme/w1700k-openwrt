@@ -166,12 +166,13 @@ def validate_archive(archive, root):
         base, basename, *_ = name.split('/', 2)
         top = members.get(base + '/' + basename)
         roots[base][basename] = top is not None and top.isdir()
-        parent = Path(name).parent
-        while str(parent) != '.':
-            existing = members.get(parent.as_posix())
+        # Header validation already requires canonical slash-separated paths.
+        parent = name.rpartition('/')[0]
+        while parent:
+            existing = members.get(parent)
             if existing and not existing.isdir():
                 raise ValueError('archive writes through a link/non-directory')
-            parent = parent.parent
+            parent = parent.rpartition('/')[0]
         if entry.issym() or entry.islnk():
             # Do not collapse '..' over an archive symlink: lexical normalization
             # alone can conceal an OS-resolved escape through an intermediate link.

@@ -4,7 +4,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-RELEASES = 'https://github.com/yahuisme/w1700k-openwrt/releases?q=W1700K-ImmortalWrt-'
+RELEASES = 'https://github.com/yahuisme/w1700k-immortalwrt/releases?q=W1700K-ImmortalWrt-'
 GUIDE = 'w1700k-immortalwrt-first-flash.md'
 
 
@@ -51,16 +51,24 @@ class InstallerDocsTest(unittest.TestCase):
         self.assertIn('确认 Chainloader 写入成功后才执行 `saveenv`', flash)
         self.assertIn('确认 `saveenv` 成功、Tftpd64 正在运行且目录中有 Installer，再重启', flash)
         blocks = re.findall(r'```text\n(.*?)\n```', flash, re.S)
-        self.assertEqual(len(blocks), 2)
-        self.assertIn('tftpboot 0x89000000 immortalwrt-airoha-an7581-gemtek_w1700k-ubi-chainload-uboot.itb', blocks[0])
-        self.assertEqual(blocks[1].splitlines(), [
+        self.assertEqual(len(blocks), 3)
+        self.assertEqual(blocks[0].splitlines(), ['setenv serverip 192.168.1.10', 'setenv ipaddr 192.168.1.1'])
+        self.assertEqual(blocks[1], 'tftpboot 0x89000000 tclinux.bin')
+        self.assertIn('本次发布的 Chainloader 改名为 `tclinux.bin`', flash)
+        self.assertIn('仅临时生效，不执行 `saveenv`', flash)
+        self.assertIn('bootcmd=flash read 0x600000 0x100000 $loadaddr; bootm', flash)
+        self.assertIn('有截断、缺项或多余引号时不要擦写', flash)
+        self.assertEqual(blocks[2].splitlines(), [
             r'setenv one flash read 0x600000 0x100000 \$loadaddr',
             'setenv two "; bootm"', 'setenv bootcmd "$one$two"',
+            'printenv bootcmd',
             'flash erase 0x600000 0x100000', 'flash write 0x600000 0x100000 0x89000000', 'saveenv', 'reset',
         ])
         self.assertIn('无论以前是否刷过，均逐行执行', flash)
-        self.assertIn('每步确认成功后再继续；如有报错，停在原厂 U-Boot，不要重启', flash.split(blocks[1], 1)[0])
+        self.assertIn('每步确认成功后再继续；如有报错，停在原厂 U-Boot，不要重启', flash.split(blocks[2], 1)[0])
+        self.assertIn('断电重启，再次中断原厂启动，重设两个临时 IP', text.split('**TFTP 失败**', 1)[1])
         installer = text.split('### 启动 Installer', 1)[1].split('## 4.', 1)[0]
+        self.assertLess(installer.index('移除临时的 `tclinux.bin`'), installer.index('Boot installer via TFTP.'))
         self.assertIn('默认只有约 3 秒；立即用方向键', installer)
         self.assertIn('重启进入 Chainloader 菜单即可，无需重刷', installer)
         self.assertIn('只放这次下载的两个文件', text)

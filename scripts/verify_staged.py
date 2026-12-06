@@ -44,7 +44,7 @@ def verify(directory, accepted, binding):
     names = {entry['name'] for entry in expected}
     if {path.name for path in directory.glob('*.itb')} != names:
         raise ValueError('unexpected staged ITB inventory')
-    actual = collect(directory, dict(target='.', device='W1700K', images=names))
+    actual = collect(directory, dict(target='.', images=names))
     if expected != actual:
         raise ValueError('staged image differs from native acceptance')
     return [directory / entry['name'] for entry in actual]

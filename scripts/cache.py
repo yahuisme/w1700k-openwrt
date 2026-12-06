@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 
 try:
     from . import cache_config, toolchain_archive
@@ -34,6 +35,10 @@ INPUTS = ('tools', 'toolchain', 'include', 'scripts', 'config', 'target/linux/ge
 # Compressed archive caps; oversized output is declined, never forced through.
 # dl covers current ~3.75 GB archives; total admission stays separate.
 LIMITS = {'toolchain': 2_000_000_000, 'ccache': 3_000_000_000, 'dl': 4_000_000_000}
+
+
+class PackRejected(ValueError):
+    """No upload candidate after a checked pack failure."""
 
 
 def key_policy_source():
@@ -183,16 +188,30 @@ def pack(root, cache, kind, expected):
     keyfile = cache / 'key'
     if exact:
         keyfile.unlink(missing_ok=True)
-        names = [str(p.relative_to(root)) for p in validate_artifacts(root)]
+        try:
+            paths = validate_artifacts(root)
+        except ValueError as exc:
+            raise PackRejected(str(exc)) from exc
+        names = [str(p.relative_to(root)) for p in paths]
     else:
         names = ['.']
     compressor = ('zstd -6 -T2' if kind == 'toolchain' else
                   ('pigz -1' if shutil.which('pigz') else 'gzip -1'))
     try:
-        subprocess.run(['tar', '--format=posix', '-I', compressor, '-cf', str(archive),
-                        '-C', str(root), *names], check=True)
+        try:
+            subprocess.run(['tar', '--format=posix', '-I', compressor, '-cf', str(archive),
+                            '-C', str(root), *names], check=True)
+        except subprocess.CalledProcessError as exc:
+            # GNU tar -c uses 1 for input changed during packing. Its fatal
+            # exits can indicate I/O or misconfiguration and must propagate.
+            if exc.returncode != 1:
+                raise
+            raise PackRejected('tar input changed while packing') from exc
         if exact:
-            toolchain_archive.validate_archive(archive, root)
+            try:
+                toolchain_archive.validate_archive(archive, root)
+            except (ValueError, EOFError, tarfile.TarError) as exc:
+                raise PackRejected(str(exc)) from exc
         size = archive.stat().st_size
         print(f'{kind}: measured compressed bytes={size}, cap={LIMITS[kind]}')
         if size > LIMITS[kind]:
@@ -215,6 +234,11 @@ if __name__ == '__main__':
     elif mode == 'restore':
         restore(root, cache, value)
     elif mode in LIMITS:
-        pack(root, cache, mode, value)
+        try:
+            pack(root, cache, mode, value)
+        except PackRejected as exc:
+            print(f'{mode} pack rejected: {exc}', file=sys.stderr)
+            # Only this status may be treated as no candidate by the workflow.
+            sys.exit(42)
     else:
         raise ValueError('unknown cache command: ' + mode)

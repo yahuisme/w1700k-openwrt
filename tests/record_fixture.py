@@ -41,8 +41,8 @@ def installer_fixture(base, target, image):
         ['git', '-C', str(base), 'rev-parse', 'HEAD'], text=True).strip(),
         images=[row(installer)], payload=row(target / image), recovery=row(recovery))
     (target / 'installer.json').write_text(json.dumps(record))
-    return dict(name=chain.name, type='chainload-uboot.itb', size=chain.stat().st_size,
-                sha256=hashlib.sha256(chain.read_bytes()).hexdigest())
+    return record['source'], dict(name=chain.name, type='chainload-uboot.itb', size=chain.stat().st_size,
+                                  sha256=hashlib.sha256(chain.read_bytes()).hexdigest())
 
 
 def staged_images(base):
@@ -90,6 +90,10 @@ def prepare(base):
         record = json.loads(metadata.read_text())
         record['source'] = subprocess.check_output(['git', '-C', str(base), 'rev-parse', 'HEAD'], text=True).strip()
         metadata.write_text(json.dumps(record))
+        profiles = target / 'profiles.json'
+        native = json.loads(profiles.read_text())
+        native['git_commit'] = record['source']
+        profiles.write_text(json.dumps(native))
 
 
 DRAFT_SLUG = 'untagged-17f572b6a54d80e6ef59'

@@ -300,13 +300,13 @@ docker_exec() {
         [ "$FAULT" != installer ]
     elif [ "$1" = python3 ] && [ "$2" = /cache-scripts/cache.py ]; then
         [ "$FAULT" != package ] || return 17
-        if [ "$FAULT" = download_pack ] && [ "$3" = dl ]; then
-            truncate -s 100 dlarchive/dl.tar.gz
-            return 17
-        fi
         mkdir -p "${5#/}"
         suffix=tar.gz; [ "$3" != toolchain ] || suffix=tar.zst
-        truncate -s 100 "${5#/}/$3.$suffix"
+        truncate -s 100 "${5#/}/$3.$suffix" || return
+        if [ "$FAULT" = "pack-$3" ]; then
+            if [ "$3" = toolchain ]; then touch tcarchive/key tcarchive/toolchain.tar.gz || return; fi
+            return 42
+        fi
     else
         "$@"
     fi
@@ -360,7 +360,7 @@ export -f make docker_exec sudo git
                 executed.append(name)
                 if 'run' in item:
                     publishing = name == 'Publish firmware and prune releases'
-                    shell = ['bash', '-e'] if publishing else ['bash', '-eo', 'pipefail']
+                    shell = ['bash', '-e']
                     staged = ({p: p.read_bytes() for p in (base / 'firmware').glob('*.itb')}
                               if publishing and fault == 'post-create-corruption' else None)
                     result = subprocess.run(shell + ['-c', prefix + render(item['run'], values)],
@@ -422,15 +422,20 @@ export -f make docker_exec sudo git
                 self.assertFalse(any(call[:2] == ['release', 'create']
                                      for call in inventory['calls']), log)
 
-    def test_failed_download_pack_preserves_publication_and_old_seed(self):
-        outcomes, _, inventory, log = self.replay('download_pack')
-        self.assertEqual(outcomes['Check download cache changes'], 'success', log)
-        self.assertEqual(outcomes['Prepare build caches'], 'success', log)
-        self.assertEqual(outcomes['Publish firmware and prune releases'], 'success', log)
-        self.assertEqual(outcomes['Save download cache'], 'skipped', log)
-        self.assertEqual(outcomes['Prune old download caches'], 'skipped', log)
-        self.assertIn(3, {item['id'] for item in inventory['entries']}, log)
-        self.assertIn('Download cache archive unavailable', log)
+    def test_failed_pack_preserves_publication_and_only_skips_its_tier(self):
+        tiers = [('ccache', 'compiler', 'cc'), ('toolchain', 'toolchain', 'tc'), ('dl', 'download', 'dl')]
+        for i, (pack, _, tier) in enumerate(tiers, 1):
+            with self.subTest(pack=pack):
+                outcomes, _, inventory, log = self.replay('pack-' + pack)
+                for name in ('Check download cache changes', 'Prepare build caches',
+                             'Validate and stage firmware', 'Publish firmware and prune releases'):
+                    self.assertEqual(outcomes[name], 'success', log)
+                for _, label, candidate in tiers:
+                    expected = 'skipped' if tier == candidate else 'success'
+                    self.assertEqual(outcomes['Save ' + label + ' cache'], expected, log)
+                    self.assertEqual(outcomes['Prune old ' + label + ' caches'], expected, log)
+                self.assertEqual({item['id'] for item in inventory['entries'] if item['id'] <= 3}, {i}, log)
+                self.assertIn(f'{pack} cache archive unavailable', log)
 
     def test_full_compile_stage_cache_publish_failure_matrix(self):
         for fault in ('none', 'download', 'compile', 'validation', 'cancel', 'package', 'save', 'readback', 'publish', 'metadata', 'metadata-feed', 'metadata-external', 'metadata-external-invalid', 'upload'):
@@ -468,6 +473,9 @@ export -f make docker_exec sudo git
                     self.assertTrue({1, 2, 3} <= {item['id'] for item in inventory['entries']}, log)
                 if fault in ('save', 'readback'):
                     self.assertEqual(outcomes['Check toolchain cache budget'], 'skipped', log)
+                if fault == 'package':
+                    self.assertEqual(outcomes['Prepare build caches'], 'failure', log)
+                    self.assertEqual(outcomes['Save compiler cache'], 'skipped', log)
 
     def test_missing_required_dependencies_never_stage_or_publish(self):
         for package in ('curl', 'kmod-nft-tproxy', 'kmod-tun', 'kmod-inet-diag', 'kmod-netlink-diag'):

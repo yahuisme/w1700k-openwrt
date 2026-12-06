@@ -1,4 +1,4 @@
-"""Shared exact release-image validation for firmware helpers."""
+"""Shared exact W1700K release-image validation for firmware helpers."""
 import hashlib
 from pathlib import Path
 
@@ -6,10 +6,8 @@ from pathlib import Path
 def collect(targets, profile):
     directory = Path(targets) / profile["target"]
     names = tuple(profile["images"])
-    patterns = ('*.bin',) if profile["device"] == "MX4200" else (
-        '*sysupgrade.itb', '*installer.itb', '*chainload-uboot.itb')
-    candidates = sorted({p for pattern in patterns for p in directory.glob(pattern)
-                         if (profile["device"] != "MX4200" or "factory" in p.name or "sysupgrade" in p.name)})
+    patterns = ('*sysupgrade.itb', '*installer.itb', '*chainload-uboot.itb')
+    candidates = {p for pattern in patterns for p in directory.glob(pattern)}
     if len(candidates) != len(names) or {p.name for p in candidates} != set(names):
         raise ValueError("unexpected release image names/count")
     result = []

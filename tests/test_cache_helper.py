@@ -220,6 +220,22 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(self.admit(1, key=CC))
         self.assertEqual(self.snapshot()['calls'], [])
 
+    def test_all_tiers_deny_an_existing_current_ref_exact_key_even_if_empty(self):
+        for prefix in h.SLOTS:
+            key = prefix + 'new'
+            for ref in (REF, 'refs/heads/other'):
+                with self.subTest(prefix=prefix, ref=ref):
+                    entries = [dict(entry(1, key, size=0, ref=ref), version='old-version'),
+                               entry(2, prefix + 'old')]
+                    self.reset(entries)
+                    self.assertEqual(self.admit(1, prefix), ref != REF, self.log)
+                    self.assertFalse(self.deletes())
+                    self.assertEqual(self.snapshot()['entries'], entries)
+                    if ref != REF:
+                        self.assertIn('before-ids=[1,2]\n', self.out.read_text())
+                    else:
+                        self.assertIn('candidate key already exists', self.log)
+
     def test_boundary_includes_margin_and_all_generations_refs(self):
         size = 1_000_000_000
         for prefix in h.SLOTS:
@@ -299,8 +315,8 @@ class HelperTests(unittest.TestCase):
                 entry(7, TC + 'other', ref='refs/heads/other'),
                 entry(8, 'dl-v3.peer')]
 
-    def cleanup(self, key=TC + 'new', prefix=TC):
-        return self.run_helper('cleanup', prefix, key)
+    def cleanup(self, key=TC + 'new', prefix=TC, before='[2,3,4,5,6,7,8]'):
+        return self.run_helper('cleanup', prefix, key, before)
 
     def test_delayed_save_visibility_rechecks_before_deleting(self):
         from unittest.mock import patch
@@ -319,7 +335,7 @@ class HelperTests(unittest.TestCase):
                             patch('time.sleep') as sleep, \
                             patch.object(h.subprocess, 'run') as delete:
                         delete.side_effect = lambda *a, **kw: self.assertEqual(inv.call_count, 3)
-                        self.assertTrue(h.cleanup(prefix, keep))
+                        self.assertTrue(h.cleanup(prefix, keep, '[2,3]'))
                         self.assertEqual(inv.call_count, 4)
                         self.assertEqual([c.args[0] for c in sleep.call_args_list], [2, 4])
                         delete.assert_called_once_with(['gh', 'cache', 'delete', '2'], check=True)
@@ -334,7 +350,7 @@ class HelperTests(unittest.TestCase):
                     patch.object(h, 'inv', return_value=pending) as inv, \
                     patch('time.sleep') as sleep, \
                     patch.object(h.subprocess, 'run') as delete:
-                self.assertFalse(h.cleanup(prefix, keep))
+                self.assertFalse(h.cleanup(prefix, keep, '[2]'))
                 self.assertEqual(inv.call_count, 3)
                 self.assertEqual([c.args[0] for c in sleep.call_args_list], [2, 4])
                 delete.assert_not_called()
@@ -342,7 +358,7 @@ class HelperTests(unittest.TestCase):
                 patch.object(h, 'inv', side_effect=[[old], OSError('API unavailable')]) as inv, \
                 patch('time.sleep') as sleep, \
                 patch.object(h.subprocess, 'run') as delete:
-            self.assertFalse(h.cleanup(prefix, keep))
+            self.assertFalse(h.cleanup(prefix, keep, '[2]'))
             self.assertEqual(inv.call_count, 2)
             delete.assert_not_called()
 

@@ -306,11 +306,12 @@ class WorkflowTests(unittest.TestCase):
             previous = STEPS.index(cleanup)
             self.assertIn('cache_helper.py admit', admission['run'])
             self.assertIn('cache_helper.py cleanup', cleanup['run'])
+            self.assertIn(f'steps.{kind}_budget.outputs.before-ids', cleanup['run'])
             self.assertTrue(cleanup['if'].startswith(f"steps.{kind}_budget.outputs.save == 'true'"))
             for s in (admission, save, cleanup):
                 # Without a status function GitHub supplies success(): failed
                 # upload skips cleanup and all subsequent saves. Warning-only
-                # uploads reach the helper, whose missing-key test prevents deletion.
+                # uploads reach the helper, which requires a fresh cache ID.
                 self.assertNotRegex(s.get('if', ''), r'\b(always|failure|cancelled)\(')
                 self.assertFalse(s.get('continue-on-error', False))
 

@@ -4,6 +4,7 @@ import errno
 import hashlib
 import importlib.util
 import json
+import lzma
 import os
 from pathlib import Path
 import shutil
@@ -15,6 +16,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
+from scripts import installer_payload
 
 BASE = {'busybox', 'dropbear', 'fitblk', 'ubi-utils', 'netifd',
         'uci', 'ubus', 'ubusd', 'ubox', 'fstools', 'fwtool', 'jsonfilter',
@@ -109,7 +111,7 @@ class InstallerBuild(unittest.TestCase):
                              'chainload-uboot.itb' if 'chainload' in name else 'sysupgrade')
                         for name in names]
                 (directory / 'profiles.json').write_text(json.dumps(
-                    {'profiles': {'gemtek_w1700k-ubi': {'images': rows}}}))
+                    {'git_commit': SOURCE_COMMIT, 'profiles': {'gemtek_w1700k-ubi': {'images': rows}}}))
 
             manifest()
             original = tree_bytes(directory)
@@ -286,6 +288,7 @@ class InstallerBuild(unittest.TestCase):
                     'overlay-mutated': (ValueError, 'frozen input'),
                     'manifest-mutated': (ValueError, 'frozen input'),
                     'embedded-corrupt': (ValueError, 'embedded mismatch'),
+                    'boot-limit': (ValueError, 'exceeds Chainloader boot limit'),
                     'restore-failure': (OSError, 'restor'),
                     'first-restore-failure': (OSError, 'restor'),
                     'multi-restore-failure': (OSError, 'restor'),
@@ -308,6 +311,11 @@ class InstallerBuild(unittest.TestCase):
                 }
                 if fail == 'embedded-corrupt':
                     embedded_check.side_effect = ValueError('injected embedded mismatch')
+                if fail == 'boot-limit':
+                    compressed = lzma.compress(b'K' * 65, format=lzma.FORMAT_ALONE)
+                    resources.enter_context(patch.object(installer_payload, 'CHAINLOADER_BOOTM_LEN', 64))
+                    resources.enter_context(patch.object(installer_payload, '_verify_fit', return_value=compressed))
+                    embedded_check.side_effect = installer_payload.verify_embedded
                 if fail == 'fit-corrupt':
                     fit_check.side_effect = ValueError('injected FIT mismatch')
                 if fail == 'metadata-corrupt':
@@ -335,6 +343,9 @@ class InstallerBuild(unittest.TestCase):
                     embedded_check.reset_mock()
                     source_check.reset_mock()
                     fail = None
+                if fail == 'boot-limit':
+                    embedded_check.assert_called_once_with(directory / recovery, frozen)
+                    source_check.assert_not_called()
                 if not fail:
                     helper.build(source, installer, profile)
                     source_check.assert_called_once_with(['git', '-C', str(source), 'rev-parse',
@@ -436,7 +447,7 @@ class InstallerBuild(unittest.TestCase):
                 self.exercise(fail)
 
     def test_frozen_config_overlay_and_embedded_fit_checks_remain_enforced(self):
-        for fail in ('config-mutated', 'overlay-mutated', 'manifest-mutated', 'embedded-corrupt'):
+        for fail in ('config-mutated', 'overlay-mutated', 'manifest-mutated', 'embedded-corrupt', 'boot-limit'):
             with self.subTest(fail=fail):
                 self.exercise(fail)
 

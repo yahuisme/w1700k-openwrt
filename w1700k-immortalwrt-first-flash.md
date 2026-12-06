@@ -11,7 +11,7 @@
 - [PuTTY 中文版](https://github.com/larryli/putty)：串口终端
 - [Tftpd64 官方下载](https://github.com/PJO2/tftpd64/releases/)：TFTP 服务
 
-从 [ImmortalWrt Releases](https://github.com/yahuisme/w1700k-openwrt/releases?q=W1700K-ImmortalWrt-) 下载同一次发布的两个文件。`C:\tftp` 只放这次下载的两个文件：
+从 [ImmortalWrt Releases](https://github.com/yahuisme/w1700k-immortalwrt/releases?q=W1700K-ImmortalWrt-) 下载同一次发布的两个文件。`C:\tftp` 只放这次下载的两个文件：
 
 ```text
 immortalwrt-airoha-an7581-gemtek_w1700k-ubi-chainload-uboot.itb
@@ -82,20 +82,31 @@ DNS：      留空
 
 **以下命令只在原厂 U-Boot 中执行，不能在替换版 U-Boot 中执行。认不出原厂提示符就停止。**
 
-通电，看到第一处 `Hit any key to stop autoboot` 时按 Enter 或空格，停在原厂 U-Boot 后立即下载 Chainloader：
+先核对下载的文件，将 `C:\tftp` 中本次发布的 Chainloader 改名为 `tclinux.bin`，Installer 文件名不变。不要用旧的 `tclinux.bin`。原厂 U-Boot 可能截断长命令，以下命令不要合成一行。
+
+通电，看到第一处 `Hit any key to stop autoboot` 时按 Enter 或空格。停在原厂 U-Boot 后快速逐行设置 TFTP 地址（仅临时生效，不执行 `saveenv`）：
 
 ```text
-setenv serverip 192.168.1.10 ; setenv ipaddr 192.168.1.1 ; tftpboot 0x89000000 immortalwrt-airoha-an7581-gemtek_w1700k-ubi-chainload-uboot.itb
+setenv serverip 192.168.1.10
+setenv ipaddr 192.168.1.1
+```
+
+立即用短命令开始传输：
+
+```text
+tftpboot 0x89000000 tclinux.bin
 ```
 
 继续前确认：
 
-- TFTP 下载成功，文件完整加载到 `0x89000000`。
+- Tftpd64 请求的是 `tclinux.bin`，串口显示文件完整加载到 `0x89000000`。
 - 文件大小不超过 `0x100000` 字节。
 
 **下载失败时不要擦写。** 下载成功后，用 `printenv bootcmd bootcmd_orig` 查看并保存启动参数。已有 `bootcmd_orig` 就保留原值；只有确认 `bootcmd` 仍是原厂值且没有备份时，才用 `setenv bootcmd_orig "$bootcmd"` 备份。
 
 无论以前是否刷过，均逐行执行。**每步确认成功后再继续；如有报错，停在原厂 U-Boot，不要重启，保留串口日志。**
+
+用 `printenv bootcmd` 核对实际值应为 `bootcmd=flash read 0x600000 0x100000 $loadaddr; bootm`（`$loadaddr` 应原样显示）。有截断、缺项或多余引号时不要擦写。
 
 确认 Chainloader 写入成功后才执行 `saveenv`，避免过早保存指向未写好镜像的启动命令。确认 `saveenv` 成功、Tftpd64 正在运行且目录中有 Installer，再重启。
 
@@ -103,6 +114,7 @@ setenv serverip 192.168.1.10 ; setenv ipaddr 192.168.1.1 ; tftpboot 0x89000000 i
 setenv one flash read 0x600000 0x100000 \$loadaddr
 setenv two "; bootm"
 setenv bootcmd "$one$two"
+printenv bootcmd
 flash erase 0x600000 0x100000
 flash write 0x600000 0x100000 0x89000000
 saveenv
@@ -110,6 +122,8 @@ reset
 ```
 
 ### 启动 Installer
+
+Chainloader 写入成功后，从 TFTP 目录移除临时的 `tclinux.bin`，避免它被误当成 Installer 提供给设备。
 
 Chainloader 菜单出现后，默认只有约 3 秒；立即用方向键选中下列项目，再按 Enter：
 
@@ -161,7 +175,7 @@ Initialize/reinstall UBI2 on mtd2 and erase its contents? (yes/no)
 
 **TFTP 失败**
 
-检查电脑 IP、Tftpd64 网卡、目录、完整文件名和防火墙，观察是否收到文件请求。
+检查电脑 IP、Tftpd64 网卡、目录、请求文件名和防火墙。若原厂 U-Boot 一直显示 `T T T` 或错过短暂的传输窗口，不要擦写；断电重启，再次中断原厂启动，重设两个临时 IP 并立即执行短 `tftpboot` 命令。
 
 **后台打不开**
 

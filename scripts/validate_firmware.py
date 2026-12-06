@@ -13,6 +13,15 @@ import sys
 DEVICE = 'gemtek_w1700k-ubi'
 
 
+def _require_packages(lines, packages, label):
+    for package in packages:
+        symbol = 'CONFIG_PACKAGE_' + package
+        selections = [line for line in lines if line.startswith(symbol + '=')
+                      or line == '# ' + symbol + ' is not set']
+        if selections != [symbol + '=y']:
+            raise ValueError(f'missing/duplicate required {label}: {package}')
+
+
 def _native_profile(config, targets, distro):
     if distro != 'immortalwrt':
         raise ValueError('unsupported distribution: ' + distro)
@@ -23,19 +32,13 @@ def _native_profile(config, targets, distro):
                      'CONFIG_TARGET_BOARD="airoha"', 'CONFIG_TARGET_SUBTARGET="an7581"'):
         if lines.count(required) != 1:
             raise ValueError('missing/duplicate final target: ' + required)
-    for app in ('airoha-fancontrol', 'airoha-flowsense', 'airoha-npu', 'wifi7', 'wol', 'ttyd'):
-        for package in ('luci-app-' + app, 'luci-i18n-' + app + '-zh-cn'):
-            if lines.count('CONFIG_PACKAGE_' + package + '=y') != 1:
-                raise ValueError('missing/duplicate required application: ' + package)
+    apps = ('airoha-fancontrol', 'airoha-flowsense', 'airoha-npu', 'wifi7', 'wol', 'ttyd')
+    _require_packages(lines, (package for app in apps
+                              for package in (f'luci-app-{app}', f'luci-i18n-{app}-zh-cn')), 'application')
     crypto = ('kmod-crypto-hw-eip93', 'kmod-crypto-cbc')
     dependencies = ('curl', 'etherwake', 'ttyd', 'kmod-nft-tproxy', 'kmod-tun',
                     'kmod-inet-diag', 'kmod-netlink-diag', 'apk-openssl', 'wpad-openssl', *crypto)
-    for package in dependencies:
-        symbol = 'CONFIG_PACKAGE_' + package
-        selections = [line for line in lines if line.startswith(symbol + '=')
-                      or line == '# ' + symbol + ' is not set']
-        if selections != [symbol + '=y']:
-            raise ValueError('missing/duplicate required dependency: ' + package)
+    _require_packages(lines, dependencies, 'dependency')
     tls_prefix = 'CONFIG_LIBCURL_OPENSSL'
     tls_selections = [line for line in lines if line.startswith(tls_prefix + '=')
                       or line == '# ' + tls_prefix + ' is not set'
@@ -81,7 +84,7 @@ def _native_profile(config, targets, distro):
         raise ValueError('wrong/duplicate sysupgrade metadata')
     if not re.fullmatch(r'r[0-9]+-[0-9a-f]+', data['version_code']):
         raise ValueError('invalid version_code')
-    return image, profile, upgrades[0]
+    return image, profile, upgrades[0], data.get('git_commit')
 
 
 def _check_native_upgrade(measured, native):
@@ -95,7 +98,7 @@ def _check_native_upgrade(measured, native):
 
 
 def validate(config, targets, distro):
-    image, _, native = _native_profile(config, targets, distro)
+    image, _, native, _ = _native_profile(config, targets, distro)
     with image.open('rb') as stream:
         actual = hashlib.file_digest(stream, 'sha256').hexdigest()
     measured = dict(name=image.name, size=image.stat().st_size, digest='sha256:' + actual)
@@ -114,11 +117,11 @@ def finalize(config, targets, distro):
                    'PACKAGE_ubi-utils', 'PACKAGE_fitblk'):
         if lines.count('CONFIG_' + symbol + '=y') != 1:
             raise ValueError('missing/duplicate native installer dependency: ' + symbol)
-    image, profile, native_upgrade = _native_profile(config, targets, distro)
+    image, profile, native_upgrade, native_commit = _native_profile(config, targets, distro)
     prefix = f'{distro}-airoha-an7581-{DEVICE}-'
     names = [prefix + suffix + '.itb' for suffix in (
         'squashfs-sysupgrade', 'initramfs-installer', 'chainload-uboot')]
-    entries = collect(targets, dict(target='airoha/an7581', device='W1700K', images=names))
+    entries = collect(targets, dict(target='airoha/an7581', images=names))
     accepted = {row['name']: row for row in entries}
     # Bind one measurement from the live inventory to both independent records.
     upgrade = accepted[image.name]
@@ -142,11 +145,14 @@ def finalize(config, targets, distro):
             or record['version'] != 1 or record.get('images') != [accepted[names[1]]]
             or record.get('payload') != upgrade):
         raise ValueError('installer metadata image/payload differs from accepted bytes')
-    # Runner final.config belongs to the recipe checkout, not the container's
-    # source Git tree. Source identity is captured by the builder, not inferred
-    # from that unrelated checkout at staging.
-    if not re.fullmatch(r'[0-9a-f]{40}', str(record.get('source'))):
+    # Both records identify the firmware source, not the runner's recipe checkout.
+    installer_commit = record.get('source')
+    if not isinstance(installer_commit, str) or not re.fullmatch(r'[0-9a-f]{40}', installer_commit):
         raise ValueError('invalid installer source commit')
+    if not isinstance(native_commit, str) or not re.fullmatch(r'[0-9a-f]{40}', native_commit):
+        raise ValueError('missing/invalid native source commit in profiles.json')
+    if installer_commit != native_commit:
+        raise ValueError('installer source commit differs from native profiles.json')
     recovery = record.get('recovery')
     recovery_name = prefix + 'initramfs-recovery.itb'
     if (not isinstance(recovery, dict) or set(recovery) != {'name', 'size', 'digest'}

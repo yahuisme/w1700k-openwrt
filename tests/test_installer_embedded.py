@@ -107,6 +107,18 @@ class EmbeddedInstaller(unittest.TestCase):
         image.write_bytes(make_fit(fit, external=False, kernel=compressed, kind='recovery'))
         return image, expected
 
+    def test_expanded_kernel_boot_limit_accepts_exact_size_and_rejects_one_over(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image, expected = self.fixture(Path(tmp))
+            compressed = installer_payload._verify_fit(image, 'installer', embedded=True)
+            size = len(lzma.decompress(compressed, format=lzma.FORMAT_ALONE))
+            self.assertEqual(installer_payload.CHAINLOADER_BOOTM_LEN, 128 * 1024 * 1024)
+            with patch.object(installer_payload, 'CHAINLOADER_BOOTM_LEN', size):
+                installer_payload.verify_embedded(image, expected)
+            with patch.object(installer_payload, 'CHAINLOADER_BOOTM_LEN', size - 1):
+                with self.assertRaisesRegex(ValueError, 'exceeds Chainloader boot limit'):
+                    installer_payload.verify_embedded(image, expected)
+
     def test_outer_fit_validation_reuses_the_hashed_inline_kernel(self):
         reads = []
         parses = []

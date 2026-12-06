@@ -30,8 +30,17 @@ install() { record install; command cat > "$RUNNER_TEMP/docker_exec"; }
 '''
 CACHE_STUB = r'''
 record() { printf '%s\n' "$1" >> "$LOG"; [ "$FAIL" != "$1" ]; }
-docker_exec() { record "$4"; }
-sudo() { [ "$1" = chown ] || return 1; record chown; }
+docker_exec() {
+    record "$4" || return 23
+    [ "$REJECT" != "$4" ] || return 42
+}
+sudo() {
+    case "$1" in
+        chown) record chown;;
+        rm) record cleanup;;
+        *) return 1;;
+    esac
+}
 python3() {
     record admit || return 1
     [ "$#" = 5 ] && [ "$1" = scripts/cache_helper.py ] && [ "$2" = admit ] &&
@@ -150,21 +159,26 @@ class WorkflowMergeTests(unittest.TestCase):
         for warm in (False, True):
             for changed in (False, True):
                 expected = ['ccache'] + ([] if warm else ['toolchain']) + (['dl'] if changed else []) + ['chown', 'admit']
-                for fail, admit in [('', 'true'), ('', 'false')] + [(p, 'true') for p in expected]:
-                    with self.subTest(warm=warm, changed=changed, fail=fail, admit=admit), tempfile.TemporaryDirectory() as tmp:
+                cases = [('', 'true', ''), ('', 'false', '')] + [(p, 'true', '') for p in expected]
+                cases += [(fail, 'true', rejected) for rejected in expected[:-2] for fail in ('', 'cleanup')]
+                for fail, admit, rejected in cases:
+                    with self.subTest(warm=warm, changed=changed, fail=fail, admit=admit, rejected=rejected), tempfile.TemporaryDirectory() as tmp:
                         base = Path(tmp)
                         values = {'steps.tc_restore.outputs.hit': str(warm).lower(),
                                   'steps.dl_changed.outputs.save': str(changed).lower(),
                                   'steps.inputs.outputs.key': MATRIX['tc'] + 'new',
                                   'steps.tc_restore.outputs.poisoned': 'false',
                                   'steps.gh.outputs.cache-primary-key': MATRIX['cc'] + 'new'}
-                        result = subprocess.run(['bash', '-eo', 'pipefail', '-c', CACHE_STUB + render(step('cc_budget')['run'], values)],
-                                                cwd=base, env=dict(os.environ, FAIL=fail, ADMIT=admit,
+                        result = subprocess.run(['bash', '-e', '-c', CACHE_STUB + render(step('cc_budget')['run'], values)],
+                                                cwd=base, env=dict(os.environ, FAIL=fail, ADMIT=admit, REJECT=rejected,
                                                 DK_OPENWRT='/build', CC_PREFIX=MATRIX['cc'],
                                                 LOG=str(base/'calls'), GITHUB_OUTPUT=str(base/'output')),
                                                 text=True, capture_output=True)
                         self.assertEqual(result.returncode == 0, not fail, result.stderr)
-                        self.assertEqual((base/'calls').read_text().splitlines(), expected if not fail else expected[:expected.index(fail)+1])
+                        calls = expected.copy()
+                        if rejected:
+                            calls.insert(calls.index(rejected) + 1, 'cleanup')
+                        self.assertEqual((base/'calls').read_text().splitlines(), calls if not fail else calls[:calls.index(fail)+1])
                         self.assertEqual((base/'output').exists(), not fail)
                         if not fail:
                             self.assertEqual((base/'output').read_text(), f'save={admit}\n')

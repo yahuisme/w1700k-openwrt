@@ -65,7 +65,7 @@ def inv():
             raise InventoryChanged('cache inventory changed during pagination')
         total = page['total_count']
         for e in page['actions_caches']:
-            if (type(e['id']) is not int or type(e['size_in_bytes']) is not int
+            if (type(e['id']) is not int or e['id'] <= 0 or type(e['size_in_bytes']) is not int
                     or e['size_in_bytes'] < 0 or not isinstance(e['key'], str)
                     or not isinstance(e['ref'], str) or e['id'] in seen):
                 raise ValueError('invalid or duplicate cache inventory entry')
@@ -115,11 +115,16 @@ def preserve_toolchain_room(entries, prefix, key, ref, reserve):
         raise ValueError('rolling replacement would consume toolchain replacement reserve')
 
 
+def require_unused_key(entries, key, ref):
+    # Cache versions can differ under the same key, including empty entries.
+    if any(e['key'] == key and e['ref'] == ref for e in entries):
+        raise ValueError('candidate key already exists on the current ref')
+
+
 def replace_download(entries, prefix, key, ref, reserve):
     """Free only this branch's old download seeds, after a complete preflight."""
+    require_unused_key(entries, key, ref)
     used = sum(e['size_in_bytes'] for e in entries)
-    if any(e['key'] == key and e['ref'] == ref for e in entries):
-        raise ValueError('download candidate key already exists; no caches deleted')
     if used + reserve <= BUDGET:
         return entries
     old = sorted((e for e in entries if owner(e['key']) == prefix
@@ -143,12 +148,14 @@ def replace_download(entries, prefix, key, ref, reserve):
         raise ValueError('download replacement deletion/protected readback failed')
     if sum(e['size_in_bytes'] for e in after) + reserve > BUDGET:
         raise ValueError('download replacement budget changed after deletion')
+    require_unused_key(after, key, ref)
     print(f'download replacement verified: removed {len(removed)} old seeds before upload')
     return after
 
 
 def admit(prefix, archive, key, replace=False):
     ok = False
+    before_ids = set()
     try:
         ref = validate(prefix, key)
         if replace and (PROFILE['device'] != 'W1700K' or prefix != PROFILE['cache_prefix']['dl']):
@@ -160,6 +167,10 @@ def admit(prefix, archive, key, replace=False):
         if not 0 < size <= SLOTS[prefix]:
             raise ValueError('replacement archive empty or oversized')
         entries = inv()
+        if not replace:
+            require_unused_key(entries, key, ref)
+        # Bind cleanup to the complete pre-save inventory, without wall clocks.
+        before_ids.update(e['id'] for e in entries)
         # Include wrapper tar/compression expansion and metadata, not just the
         # inner archive. Never deduct an old generation from upload occupancy
         # before it is deleted; the reserve check only projects steady state.
@@ -168,6 +179,7 @@ def admit(prefix, archive, key, replace=False):
             preserve_toolchain_room(entries, prefix, key, ref, reserve)
         if replace:
             entries = replace_download(entries, prefix, key, ref, reserve)
+            before_ids.update(e['id'] for e in entries)
         used = sum(e['size_in_bytes'] for e in entries)
         ok = used + reserve <= BUDGET
         print(f'cache budget: inventory={used} candidate+margin={reserve} cap={BUDGET}')
@@ -176,28 +188,35 @@ def admit(prefix, archive, key, replace=False):
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         warn(f'admission denied; no further deletion: {exc}')
     with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+        if ok:
+            f.write('before-ids=' + json.dumps(sorted(before_ids), separators=(',', ':')) + '\n')
         f.write('save=' + str(ok).lower() + '\n')
     return ok
 
 
-def saved(entries, prefix, keep, ref):
-    return [e for e in entries if e['key'] == keep and owner(e['key']) == prefix
-            and e['ref'] == ref and e['size_in_bytes'] > 0]
+def saved_ids(entries, keep, ref):
+    return {e['id'] for e in entries if e['key'] == keep
+            and e['ref'] == ref and e['size_in_bytes'] > 0}
 
 
-def cleanup(prefix, keep):
+def cleanup(prefix, keep, before):
     deleted = []
     try:
         ref = validate(prefix, keep)
+        before_ids = json.loads(before)
+        if not isinstance(before_ids, list) or any(type(i) is not int or i <= 0 for i in before_ids):
+            raise ValueError('invalid admission cache IDs')
+        before_ids = set(before_ids)
         entries = inv()
         # The cache list can briefly lag a completed upload.
         for delay in (2, 4):
-            if saved(entries, prefix, keep, ref):
+            if saved_ids(entries, keep, ref) - before_ids:
                 break
             time.sleep(delay)
             entries = inv()
-        if not saved(entries, prefix, keep, ref):
-            raise ValueError('saved key missing, empty or wrong branch')
+        confirmed = saved_ids(entries, keep, ref) - before_ids
+        if not confirmed:
+            raise ValueError('no new positive-size cache ID for the saved key and branch')
         old = [e for e in entries if owner(e['key']) == prefix
                and e['ref'] == ref and e['key'] != keep]
         protected = {e['id'] for e in entries
@@ -207,7 +226,7 @@ def cleanup(prefix, keep):
             deleted.append(e['id'])
         after = readback()
         remaining = {e['id'] for e in after}
-        if not saved(after, prefix, keep, ref) or not protected <= remaining:
+        if not confirmed & saved_ids(after, keep, ref) or not protected <= remaining:
             raise ValueError('new/protected cache retention readback failed')
         if any(e['id'] in remaining for e in old):
             raise ValueError('old generation deletion not confirmed')
@@ -224,9 +243,9 @@ if __name__ == '__main__':
     if (len(sys.argv) in (5, 6) and sys.argv[1] == 'admit'
             and (len(sys.argv) == 5 or sys.argv[5] == '--replace-download')):
         admit(*sys.argv[2:5], replace=len(sys.argv) == 6)
-    elif len(sys.argv) == 4 and sys.argv[1] == 'cleanup':
-        # Admission denial is read-only and may continue to a smaller tier.
+    elif len(sys.argv) == 5 and sys.argv[1] == 'cleanup':
+        # Admission denial may continue to a smaller tier.
         # An attempted upload must be confirmed before later admissions.
         sys.exit(0 if cleanup(*sys.argv[2:]) else 1)
     else:
-        sys.exit('usage: cache_helper.py admit PREFIX ARCHIVE KEY [--replace-download] | cleanup PREFIX KEY')
+        sys.exit('usage: cache_helper.py admit PREFIX ARCHIVE KEY [--replace-download] | cleanup PREFIX KEY BEFORE_IDS')

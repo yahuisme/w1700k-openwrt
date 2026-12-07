@@ -206,9 +206,8 @@ export -f git python3
                     self.assertIn('123'.zfill(40), (work / '.custom-revisions.tsv').read_text())
                     fw4 = work / 'package/network/config/firewall4/patches/001-firewall4-add-support-for-fullcone-nat.patch'
                     self.assertEqual(fw4.read_bytes(), (profile / 'firewall4-fullcone.patch').read_bytes())
-                    removed = 'package/firmware/wireless-regdb/patches/600-custom-change-txpower-and-dfs.patch'
-                    self.assertTrue((source / removed).is_file())
-                    self.assertFalse((work / removed).exists())
+                    native_regdb = 'package/firmware/wireless-regdb/patches/600-custom-change-txpower-and-dfs.patch'
+                    self.assertEqual((work / native_regdb).read_bytes(), (source / native_regdb).read_bytes())
                 else:
                     self.assertIn('ERROR: Required patch missing or empty: ' + str(broken), result.stderr)
                     self.assertEqual(protected_files(), before)

@@ -53,15 +53,30 @@ class ImmortalWrtRegdb(unittest.TestCase):
             self.assertIn(NATIVE_OVERRIDE, original, 'use pristine ImmortalWrt source')
             self.assertNotIn(NAME, original, 'use pristine ImmortalWrt source')
 
-            # Exercise the actual copy/removal block without running custom.sh as a whole.
+            # Exercise the actual guard and copy, using the pinned native bytes.
             custom = CUSTOM.read_text()
-            start = custom.index(f'mkdir -p {RECIPE}/patches\n')
+            start = custom.index('REGDB_NATIVE=')
             end = custom.index('\necho "=============================================="', start)
-            result = subprocess.run(['bash', '-ec', custom[start:end]], cwd=work,
-                                    env=dict(os.environ, PATCH_DIR=str(ROOT)), text=True, capture_output=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            expected_patches = {name: data for name, data in original.items() if name != NATIVE_OVERRIDE}
-            expected_patches[NAME] = (ROOT / 'patches' / NAME).read_bytes()
+            def customize():
+                return subprocess.run(['bash', '-ec', custom[start:end]], cwd=work,
+                                      env=dict(os.environ, PATCH_DIR=str(ROOT)), text=True, capture_output=True)
+
+            native = patches / NATIVE_OVERRIDE
+            for fault in ('missing', 'changed'):
+                with self.subTest(native=fault):
+                    if fault == 'missing':
+                        native.unlink()
+                    else:
+                        native.write_bytes(original[NATIVE_OVERRIDE] + b'\n')
+                    before = {p.name: p.read_bytes() for p in patches.glob('*.patch')}
+                    result = customize()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('unreviewed native regdb patch', result.stderr)
+                    self.assertEqual({p.name: p.read_bytes() for p in patches.glob('*.patch')}, before)
+            native.write_bytes(original[NATIVE_OVERRIDE])
+            result = customize()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected_patches = {**original, NAME: (ROOT / 'patches' / NAME).read_bytes()}
             self.assertEqual({p.name for p in patches.glob('*.patch')}, set(expected_patches))
             for name, data in expected_patches.items():
                 self.assertEqual((patches / name).read_bytes(), data, name)

@@ -21,11 +21,11 @@ class RegdbMergeTests(unittest.TestCase):
         self.assertIn('+\t(5730 - 5895 @ 160), (30), AUTO-BW', text)
         self.assertIn('+\t(5925 - 7125 @ 320), (30), NO-OUTDOOR', text)
 
-    @unittest.skipUnless(os.environ.get('REGDB_ARCHIVE') and os.environ.get('OPENWRT_SOURCE'),
-                         'requires exact regdb archive and prepared official source')
+    @unittest.skipUnless(os.environ.get('REGDB_ARCHIVE') and os.environ.get('REGDB_SOURCE_IMMORTALWRT'),
+                         'requires exact regdb archive and pristine ImmortalWrt source')
     def test_exact_source_preserves_unrelated_regdb(self):
         archive = Path(os.environ['REGDB_ARCHIVE'])
-        source = Path(os.environ['OPENWRT_SOURCE'])
+        source = Path(os.environ['REGDB_SOURCE_IMMORTALWRT'])
         recipe = (source / 'package/firmware/wireless-regdb/Makefile').read_text()
         expected = re.search(r'^PKG_HASH:=([0-9a-f]{64})$', recipe, re.M)
         assert expected is not None
@@ -37,9 +37,9 @@ class RegdbMergeTests(unittest.TestCase):
                 stream = tf.extractfile(member)
                 assert stream is not None
                 target.write_bytes(stream.read())
-            official = source / 'package/firmware/wireless-regdb/patches/500-world-regd-5GHz.patch'
+            official = sorted((source / 'package/firmware/wireless-regdb/patches').glob('*.patch'))
             before = None
-            for patch in (official, PATCH):
+            for patch in (*official, PATCH):
                 if patch == PATCH:
                     before = target.read_text()
                 result = subprocess.run(['patch', '--batch', '-p1', '--fuzz=0', '-i', str(patch)],
@@ -52,7 +52,7 @@ class RegdbMergeTests(unittest.TestCase):
             old, new = countries(before), countries(target.read_text())
             self.assertEqual(set(old), set(new))
             for country in old:
-                if country not in ('CN', 'US'):
+                if country != 'US':
                     self.assertEqual(old[country], new[country], country)
             self.assertIn('(5730 - 5895 @ 160), (30), AUTO-BW', new['US'])
             self.assertIn('(5925 - 7125 @ 320), (30), NO-OUTDOOR', new['US'])

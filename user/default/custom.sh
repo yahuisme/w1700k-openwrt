@@ -291,12 +291,14 @@ rm -f tmp/.packageinfo 2>/dev/null || true
 
 
 # -------------------------------------------------
-# Shared regdb customization follows the official 500 patch.
+# Keep native CN/US rules; 610 only changes the remaining US rules.
 # -------------------------------------------------
+REGDB_NATIVE=package/firmware/wireless-regdb/patches/600-custom-change-txpower-and-dfs.patch
+if [ "$(sha256sum -- "$REGDB_NATIVE")" != "6745413d5a9b8929918a71fe9b02b7e45f55481ec103cf3ff2a7dc8954d87e40  $REGDB_NATIVE" ]; then
+    echo 'ERROR: unreviewed native regdb patch; review the local US delta' >&2
+    exit 1
+fi
 mkdir -p package/firmware/wireless-regdb/patches
-# Shared 610 replaces the upstream CN/US customization.
-rm -f package/firmware/wireless-regdb/patches/600-custom-change-txpower-and-dfs.patch
-
 cp -f "$PATCH_DIR/patches/610-w1700k-power-30.patch" package/firmware/wireless-regdb/patches/
 echo "regdb patch: 610-w1700k-power-30.patch"
 

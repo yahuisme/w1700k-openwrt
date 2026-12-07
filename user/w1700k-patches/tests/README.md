@@ -32,7 +32,7 @@
   python3 -m unittest discover -s user/w1700k-patches/tests -p test_regdb.py -v
 ```
 
-测试校验归档的 `PKG_HASH`，在临时目录执行 `user/default/custom.sh` 的 regdb 复制与移除步骤，确认只替换原生 `600-custom-change-txpower-and-dfs.patch`，然后零 fuzz 应用补丁链。当前链与旧 ImmortalWrt 链的完整 `db.txt` 必须逐字节一致。
+测试校验归档的 `PKG_HASH`，在临时目录执行 `user/default/custom.sh` 的 regdb 检查与复制步骤，确认保留原生 `500`、`600`，拒绝缺失或改变的 `600`，然后零 fuzz 应用补丁链。当前链与旧 ImmortalWrt 链的完整 `db.txt` 必须逐字节一致。
 
 历史 `610` 夹具原样提取自 [packages 集中补丁基线 `14cc379`](https://github.com/yahuisme/packages/commit/14cc379984cc45cf10c6ce228fb44944bfa4f6af) 中的 ImmortalWrt 快照。测试核对解压后的补丁字节，不依赖旧 checkout。
 

@@ -18,7 +18,7 @@
 | `tree/target/linux/airoha/patches-6.18/925-*` | 写完命令字段后再通知 NPU | 仅回移 [OpenWrt #26812 第一提交](https://github.com/openwrt/openwrt/pull/26812/commits/49661833555b360e024950cf0a1466f0cd027cd5)，不增加重试或修改超时 |
 | `patches/004-*` | 旧版原生 `609-02` reset 的两处分支初始化 | 适配 [OpenWrt #26755](https://github.com/openwrt/openwrt/pull/26755)，仅修改两处赋值。使用 [OpenWrt 新版原生时钟补丁组](https://github.com/openwrt/openwrt/commit/583e7f00049e05ea42c087a5a2d23baf775042e8) 时不重复应用 |
 | `patches/005-*` | EIP93 原生软件包依赖 CBC provider | 适配 [OpenWrt #26863](https://github.com/openwrt/openwrt/pull/26863) head `a6f51b8ce24e12275bf578a98df4685c0fb2862e`；仅加 `+kmod-crypto-cbc` |
-| `patches/610-*` | CN/US 功率与频段定制，也调整部分频段的 DFS、室内使用和 `NO-IR` 标记 | 包含 [A] 的 US 高频段及 6 GHz 设置；沿用集中维护后的补丁，保持原 ImmortalWrt `db.txt`，不代表当地法规许可或实测输出 |
+| `patches/610-*` | 在原生规则上保留 US 5 GHz 高频段和 6 GHz 的本地差异 | 包含 [A] 的相关设置；CN 规则沿用 ImmortalWrt `600`，最终 `db.txt` 与精简前逐字节相同，不代表当地法规许可或实测输出 |
 | `tree/package/network/utils/iwinfo/patches/998-*` | 按目标 radio 选择接口与创建临时扫描接口 | 本项目扩展官方 multi-radio 实现，使用 UCI radio 索引及原生接口 radio mask |
 | `tree/package/network/utils/iwinfo/patches/999-*` | 按当前频率展示功率列表；频率未知时不回退到其他频段 | [A]/[B]，作者 Yanghan Ye，本项目移除不可靠的回退 |
 | `tree/package/system/procd/patches/001-*` | watchdog 超时协商后约束喂狗周期 | 本项目修复；沿用官方 ioctl 路径，仅修改 setter 及 last-confirmed 状态 |
@@ -42,7 +42,7 @@
 - `002`、`003`、`004`（仅旧版）、`005`、`921` → `920`：在固件源码根目录应用。`004` 修正原生内核补丁，`005` 独立校验并修正 EIP93 软件包依赖。新版时钟补丁组和旧版 `609-02` 只能二选一，未知来源停止构建。平台 `925` 接在原生 coherent mailbox `924` 后。
 - mt76 保留 `0936617dc529ff9da0385221d3fa6de732231177`，不整体更新 master。`user/default/custom.sh` 校验源码版本、哈希和官方前置补丁；来源漂移或新增 ID 冲突时停止，先检查上游是否已包含修复。
 - `user/default` 显式预装 `kmod-crypto-hw-eip93` 和 `kmod-crypto-cbc`；正式 final.config、设备 manifest 和 staging 校验均要求这两个包。
-- `610`：复制到 wireless-regdb 补丁目录，在官方 `500` 后应用；仅移除被覆盖的 `600-custom-change-txpower-and-dfs.patch`。
+- `610`：复制到 wireless-regdb 补丁目录，在官方 `500`、`600` 后应用；原生 `600` 缺失或字节变化时停止，先复核剩余差异。
 - `998`：复制到 LuCI 的 luci-mod-status 补丁目录，由 LuCI 构建流程应用。
 - `110`：复制到 ttyd 软件包补丁目录，在官方日志补丁后应用。
   本地回移标作 `1.7.7-r2`，以便 APK 区分原版 `r1`。上游修订变化时，核对当前 feed 是否已吸收修复，并验证 APK 版本顺序。

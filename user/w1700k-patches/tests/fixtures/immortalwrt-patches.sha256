@@ -6,7 +6,7 @@ d0cb8690dc4c2db2b21876b8deebc3390c89e7e8d054c87dd2e1f76b34931a0c  w1700k-patches
 0a307498cd8f05e17b8ab5b0465b1ae64f9bba161d631ec11324a8a86a50f322  w1700k-patches/patches/004-airoha-reset-initialize-value.patch
 88297af9abcb9dff1356ca3016992c8d786544e99c094f9e33ee9f6a84c99f71  w1700k-patches/patches/005-eip93-cbc-dependency.patch
 5ae06c7a471ba12264569232e4cf7fc216796efd5c2286f539fa94d61fcd2485  w1700k-patches/patches/110-run-libuv-loop.patch
-44f8a122036a1f6fa2a865f2f24ae4a1040499a4088368885cb93402498867b5  w1700k-patches/patches/610-w1700k-power-30.patch
+d5be1acd56980d3e2c13b77a45fc05ece07fd721390a29e60143ec8850ac0db8  w1700k-patches/patches/610-w1700k-power-30.patch
 1f2226403a444e57c21c268ac5186c7be3525be32da3ba9baa5e57c36f12e945  w1700k-patches/patches/920-wifi-non-mlo-ap-txpower.patch
 4c86b1ee361860ef872ba5a67368afb86f5d95ef77418a78d6f0e2a2990908b0  w1700k-patches/patches/921-wifi-fractional-txpower.patch
 e5b94ad3f5369acea1ed1b68d7543651c2dc8a4e9a35681698bb450b777d9b8b  w1700k-patches/patches/998-single-wiphy.patch

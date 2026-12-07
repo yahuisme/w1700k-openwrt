@@ -4,7 +4,7 @@
 
 ## 固件下载
 
-[下载固件](https://github.com/yahuisme/w1700k-immortalwrt/releases?q=W1700K-ImmortalWrt-) · [首次刷机、重装与救砖](w1700k-immortalwrt-first-flash.md) · [升级与迁移](w1700k-immortalwrt-first-flash.md#升级与迁移)
+[下载固件](https://github.com/yahuisme/w1700k-immortalwrt/releases?q=W1700K-ImmortalWrt-) · [首次刷机、重装与救砖](w1700k-first-flash.md) · [升级与迁移](w1700k-first-flash.md#升级与迁移)
 
 | 文件后缀 | 用途 |
 | --- | --- |

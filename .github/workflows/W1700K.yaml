@@ -366,7 +366,7 @@ jobs:
 
         - 上游源码：[ImmortalWrt master](https://github.com/immortalwrt/immortalwrt/tree/master)
         - 构建时间：${build_time}
-        - [首次刷机 / 完整重装（含救砖）](https://github.com/${GITHUB_REPOSITORY}/blob/main/w1700k-immortalwrt-first-flash.md)：在原厂 U-Boot 刷 \`chainload-uboot.itb\`，再启动 \`initramfs-installer.itb\`。
+        - [首次刷机 / 完整重装（含救砖）](https://github.com/${GITHUB_REPOSITORY}/blob/main/w1700k-first-flash.md)：在原厂 U-Boot 刷 \`chainload-uboot.itb\`，再启动 \`initramfs-installer.itb\`。
         - 日常升级：使用同发行版的 \`squashfs-sysupgrade.itb\`。
 
         [默认设置](https://github.com/${GITHUB_REPOSITORY}#默认设置) · [补丁与功率定制](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/user/w1700k-patches/SOURCES.md)

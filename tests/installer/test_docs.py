@@ -5,7 +5,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 RELEASES = 'https://github.com/yahuisme/w1700k-immortalwrt/releases?q=W1700K-ImmortalWrt-'
-GUIDE = 'w1700k-immortalwrt-first-flash.md'
+GUIDE = 'w1700k-first-flash.md'
 
 
 class InstallerDocsTest(unittest.TestCase):

@@ -4,7 +4,7 @@
 
 > 仅适用于 Quantum Fiber / Gemtek W1700K。首次刷机和完整重装都会清除原有系统与配置。刷写前确认型号，将本机原厂数据备份到电脑；刷写期间不要断电。
 
-**已使用兼容布局？** 如已安装修正版 Chainloader，且确认设备标识为 `gemtek,w1700k-ubi`、UBI2 兼容版本为 2.0，可用 `immortalwrt-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb` [按升级说明操作](README.md#日常升级)，无需重刷 Chainloader。从 OpenWrt 迁移时不保留配置；镜像校验失败时不要强制刷写。
+已安装修正版 Chainloader，且确认设备标识为 `gemtek,w1700k-ubi`、UBI2 兼容版本为 2.0 的设备，请直接查看[升级与迁移](#升级与迁移)，无需重刷 Chainloader。
 
 ## 1. 准备
 
@@ -166,6 +166,14 @@ Initialize/reinstall UBI2 on mtd2 and erase its contents? (yes/no)
 登录后先设置管理员密码，再配置上网和无线。
 
 `192.168.1.1` 用于 U-Boot 下载；正式系统默认地址为 `192.168.8.1`。
+
+## 升级与迁移
+
+只有已安装修正版 Chainloader、设备标识为 `gemtek,w1700k-ubi` 且 UBI2 兼容版本为 2.0 的设备，才能用 `squashfs-sysupgrade.itb` 升级 ImmortalWrt 或从 OpenWrt 迁移。旧布局或布局不明时，走上面的完整重装流程。
+
+1. 备份当前配置，从上面的 Releases 链接下载 `immortalwrt-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb`。
+2. 在 **系统 → 备份 / 升级** 上传镜像。从 OpenWrt 迁移时不保留配置，也不要整包恢复旧配置；同发行版升级也建议不保留配置。
+3. 镜像校验通过后再升级，等待重启，期间不要断电。SSH 可先运行 `sysupgrade -T -n <镜像路径>`，仅校验，不刷写。**校验失败时不要强制刷写。**
 
 ## 遇到问题
 

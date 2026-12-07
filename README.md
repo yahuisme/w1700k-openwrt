@@ -4,29 +4,13 @@
 
 ## 固件下载
 
-从 [ImmortalWrt Releases](https://github.com/yahuisme/w1700k-immortalwrt/releases?q=W1700K-ImmortalWrt-) 下载。首次刷机或完整重装所用的两个镜像必须来自同一 Release。
-
-每个 Release 提供三个镜像，按文件名后缀区分用途：
+[下载固件](https://github.com/yahuisme/w1700k-immortalwrt/releases?q=W1700K-ImmortalWrt-) · [首次刷机、重装与救砖](w1700k-immortalwrt-first-flash.md) · [升级与迁移](w1700k-immortalwrt-first-flash.md#升级与迁移)
 
 | 文件后缀 | 用途 |
 | --- | --- |
 | `chainload-uboot.itb` | 在原厂 U-Boot 中首次刷入或重刷 Chainloader |
 | `initramfs-installer.itb` | 由 Chainloader 启动，初始化或重建 UBI2 并安装完整系统 |
-| `squashfs-sysupgrade.itb` | 兼容的 UBI2 2.0 系统升级，或从 OpenWrt 不保留配置迁移 |
-
-## 首次刷机 / 完整重装（含救砖）
-
-首次刷机、救砖，或设备使用旧分区布局、无法确认布局时，请按 [ImmortalWrt 刷机教程](w1700k-immortalwrt-first-flash.md) 操作：先在原厂 U-Boot 中刷入 Chainloader，再启动 Installer 安装系统。
-
-**此流程会清除原有系统与配置。无法进入原厂 U-Boot 时，本教程不适用。**
-
-## 日常升级
-
-已安装修正版 Chainloader、确认使用 `gemtek,w1700k-ubi` 的 UBI2 2.0 布局时，OpenWrt 和 ImmortalWrt 都可使用下列升级方式，无需重刷 Chainloader。**从 OpenWrt 迁移到 ImmortalWrt 时，不保留配置，也不要整包恢复旧配置。**
-
-1. 备份当前配置，下载 ImmortalWrt 的 `squashfs-sysupgrade.itb`。
-2. 在 **系统 → 备份 / 升级** 上传镜像。从 OpenWrt 迁移时取消勾选「保留配置」；同发行版升级也建议不保留配置。
-3. 校验通过后再升级，等待设备重启，期间不要断电。SSH 可用 `sysupgrade -T -n <镜像路径>` 先测试，此命令不会刷写。**校验失败时不要强制刷写。**
+| `squashfs-sysupgrade.itb` | 已安装修正版 Chainloader 的兼容 UBI2 2.0 系统升级或迁移 |
 
 ## 特性
 
@@ -46,9 +30,7 @@
 | 网络唤醒 | 唤醒局域网设备 |
 | 网页终端 | 在浏览器中使用终端 |
 
-## Aurora 更新
-
-Aurora 主题、配置应用和中文包可通过作者的签名 APK 源更新，在 **系统 → 软件包** 刷新列表即可。默认使用侧边栏和小圆角，保留配置升级时不会覆盖已有设置。
+Aurora 主题、配置应用和中文包可通过作者的签名 APK 源更新。
 
 ## 默认设置
 
@@ -70,6 +52,6 @@ Aurora 主题、配置应用和中文包可通过作者的签名 APK 源更新�
 
 ## 构建与发布
 
-每日构建 ImmortalWrt，也可手动运行 [Actions](https://github.com/yahuisme/w1700k-immortalwrt/actions/workflows/W1700K.yaml)。正式发布仅保留最新一版，不再构建或发布 OpenWrt。
+每日构建 ImmortalWrt，也可手动运行 [Actions](https://github.com/yahuisme/w1700k-immortalwrt/actions/workflows/W1700K.yaml)。仅保留最新一版。
 
 [补丁说明与来源](user/w1700k-patches/SOURCES.md)

@@ -3,9 +3,9 @@ name: W1700K Firmware
 on:
   workflow_dispatch:
 
-  # Daily at 07:30 Hong Kong time.
+  # Daily at 12:00 Hong Kong time.
   schedule:
-    - cron: '30 7 * * *'
+    - cron: '0 12 * * *'
       timezone: Asia/Hong_Kong
 concurrency:
   group: w1700k-cache

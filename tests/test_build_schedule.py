@@ -15,21 +15,21 @@ class BuildScheduleTests(unittest.TestCase):
     def setUpClass(cls):
         cls.workflow = yaml.safe_load(WORKFLOW.read_text())
 
-    def test_direct_daily_cron_at_0730_hong_kong_time(self):
+    def test_direct_daily_cron_at_1200_hong_kong_time(self):
         triggers = self.workflow.get('on', self.workflow.get(True))
         self.assertEqual(triggers['schedule'], [
-            {'cron': '30 7 * * *', 'timezone': 'Asia/Hong_Kong'}])
+            {'cron': '0 12 * * *', 'timezone': 'Asia/Hong_Kong'}])
         self.assertEqual(set(triggers), {'schedule', 'workflow_dispatch'})
         hk = ZoneInfo(triggers['schedule'][0]['timezone'])
-        for local_date, utc_date in (
-            ((2026, 12, 1), (2026, 11, 30)),
-            ((2027, 1, 1), (2026, 12, 31)),
-            ((2028, 3, 1), (2028, 2, 29)),
+        for date in (
+            (2026, 12, 1),
+            (2027, 1, 1),
+            (2028, 2, 29),
         ):
-            with self.subTest(local_date=local_date):
-                local = datetime(*local_date, 7, 30, tzinfo=hk)
+            with self.subTest(date=date):
+                local = datetime(*date, 12, 0, tzinfo=hk)
                 self.assertEqual(local.astimezone(ZoneInfo('UTC')),
-                                 datetime(*utc_date, 23, 30, tzinfo=ZoneInfo('UTC')))
+                                 datetime(*date, 4, 0, tzinfo=ZoneInfo('UTC')))
 
     def test_readme_describes_daily_builds_without_a_time(self):
         readme = (ROOT / 'README.md').read_text()

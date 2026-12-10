@@ -3,7 +3,6 @@ user/default/firewall4-fullcone.patch whitespace=-blank-at-eol,-space-before-tab
 user/w1700k-patches/patches/110-run-libuv-loop.patch text eol=lf whitespace=-blank-at-eol
 user/w1700k-patches/patches/002-w1700k-cpufreq-resources.patch whitespace=-space-before-tab
 user/w1700k-patches/patches/003-airoha-fan-init.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
-user/w1700k-patches/patches/004-airoha-reset-initialize-value.patch whitespace=-blank-at-eol,-space-before-tab
 user/w1700k-patches/patches/005-eip93-cbc-dependency.patch whitespace=-space-before-tab
 user/w1700k-patches/tree/target/linux/airoha/patches-6.18/925-net-airoha-npu-fix-mailbox-notification-ordering.patch whitespace=-blank-at-eol,-space-before-tab
 user/w1700k-patches/patches/921-wifi-fractional-txpower.patch whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof

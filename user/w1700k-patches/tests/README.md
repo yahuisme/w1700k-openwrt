@@ -11,7 +11,7 @@
 
 | 测试 | 校验范围 |
 | --- | --- |
-| `test_patch_integrity.py` | 对照已复核清单，核对 20 个活跃补丁（含 FullCone）的路径和 SHA-256；有意修改时，先核对上游和行为回归，再更新对应摘要。 |
+| `test_patch_integrity.py` | 对照已复核清单，核对活跃补丁（含 FullCone）的路径和 SHA-256；有意修改时，先核对上游和行为回归，再更新对应摘要。 |
 | `test_hostapd_context.py` | `920` 在固定旧、新源码上零 fuzz 应用；增删行和旧版输出不变，保留新版关闭流程。清单中的 OpenWrt 与 ImmortalWrt 修订均为历史源码来源。 |
 | `test_txpower_retry.py` | `911` 每次收到有效 BSS 功率通知都刷新；相同用户设置不一定产生新通知，不做自动重试。 |
 | `test_txfree_cleanup.py` / `test_rro_cleanup.py` | `913` 截断消息时完成已有回收与唤醒；`914` 在丢弃或 skb 分配失败时归还缓冲区。 |

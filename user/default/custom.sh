@@ -50,7 +50,6 @@ PATCH_DIR="$DK_USER/w1700k-patches"
 for file in \
     patches/002-w1700k-cpufreq-resources.patch \
     patches/003-airoha-fan-init.patch \
-    patches/004-airoha-reset-initialize-value.patch \
     patches/005-eip93-cbc-dependency.patch \
     patches/920-wifi-non-mlo-ap-txpower.patch \
     patches/921-wifi-fractional-txpower.patch \
@@ -110,41 +109,29 @@ for target in "$NPU_PATCH_DIR"/925-*; do
         exit 1
     fi
 done
-# OpenWrt 583e7f00049e replaced the legacy 609-02 with an upstream clock
-# series that initializes the reset value and still inverts PCIe PERSTOUT.
-# Check the ordered names and bytes of the reviewed series and its follow-up.
-reset_owner() (
+# Require the native clock series with initialized reset values and PCIe polarity.
+check_native_reset() (
     set -o pipefail
     export LC_ALL=C
     shopt -s nullglob
     cd "$NPU_PATCH_DIR" || return 1
     [[ ! -e series && ! -L series ]] || return 1
-    local legacy=609-02-clk-en7523-add-support-for-dedicated-PCIe-PERSTOUT-r.patch
-    local -a clock=(25[3-9]-*.patch)
+    local -a clock=(25[3-9]-*.patch 600-08-clk-en7523-add-support-for-probing-SCU-child.patch)
+    local -a obsolete=(600-0[1-57]-*.patch 600-09-*.patch 600-1[0-2]-*.patch
+                       609-0[12]-*.patch 610-0[1-3]-*.patch
+                       913-clk-en7523-reset-PCIE-HB-on-init.patch)
     local file
-    if ((${#clock[@]} == 0)); then
-        [[ -f "$legacy" && ! -L "$legacy" ]] || return 1
-        [[ "$(sha256sum -- "$legacy")" == "b78df17fb157eec45ffcb654c7f1f8158ac24ed3f780aba300371515984afaa2  $legacy" ]] || return 1
-        echo legacy
-    else
-        # Reject the old slots removed or moved by the refresh, not just 609-02.
-        local -a obsolete=(600-0[1-57]-*.patch 600-09-*.patch 600-1[0-2]-*.patch
-                           609-0[12]-*.patch 610-0[1-3]-*.patch
-                           913-clk-en7523-reset-PCIE-HB-on-init.patch)
-        for file in "${obsolete[@]}"; do
-            [[ ! -e "$file" && ! -L "$file" ]] || return 1
-        done
-        clock+=(600-08-clk-en7523-add-support-for-probing-SCU-child.patch)
-        for file in "${clock[@]}"; do
-            [[ -f "$file" && ! -L "$file" ]] || return 1
-        done
-        local digest
-        digest=$(sha256sum -- "${clock[@]}" | sha256sum) || return 1
-        [[ "$digest" == '0ceb37067bc7c69480cb0513dff2320399500c42dda80327143d99f2b2bc6c65  -' ]] || return 1
-        echo native
-    fi
+    for file in "${obsolete[@]}"; do
+        [[ ! -e "$file" && ! -L "$file" ]] || return 1
+    done
+    for file in "${clock[@]}"; do
+        [[ -f "$file" && ! -L "$file" ]] || return 1
+    done
+    local digest
+    digest=$(sha256sum -- "${clock[@]}" | sha256sum) || return 1
+    [[ "$digest" == '0ceb37067bc7c69480cb0513dff2320399500c42dda80327143d99f2b2bc6c65  -' ]]
 )
-if ! RESET_OWNER=$(reset_owner); then
+if ! check_native_reset; then
     echo 'ERROR: unreviewed Airoha reset source; review native fix absorption' >&2
     exit 1
 fi
@@ -152,18 +139,9 @@ if [ "$(sed -n '/^define KernelPackage\/crypto-hw-eip93$/,/^endef$/p' package/ke
     echo 'ERROR: unreviewed EIP93 package; review CBC dependency absorption' >&2
     exit 1
 fi
-ROOT_PATCHES=()
-if [ "$RESET_OWNER" = legacy ]; then
-    ROOT_PATCHES+=(004-airoha-reset-initialize-value.patch)
-fi
-ROOT_PATCHES+=(005-eip93-cbc-dependency.patch)
-# Dry-run all required repairs before changing either native owner.
-for file in "${ROOT_PATCHES[@]}"; do
-    patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch --dry-run < "$PATCH_DIR/patches/$file"
-done
-for file in "${ROOT_PATCHES[@]}"; do
-    patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch < "$PATCH_DIR/patches/$file"
-done
+CBC_PATCH="$PATCH_DIR/patches/005-eip93-cbc-dependency.patch"
+patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch --dry-run < "$CBC_PATCH"
+patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch < "$CBC_PATCH"
 # Backport the reviewed ttyd event loop fix.
 TTYD_RECIPE=feeds/packages/utils/ttyd
 TTYD_PATCH=110-run-libuv-loop.patch

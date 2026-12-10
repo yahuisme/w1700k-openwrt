@@ -25,7 +25,8 @@ MT76_CHAIN = (
     '913-mt76-mt7996-clean-up-truncated-txfree.patch',
     '914-mt76-mt7996-free-rro-drop-buffers.patch',
 )
-ROOT_PATCHES = ('004-airoha-reset-initialize-value.patch', '005-eip93-cbc-dependency.patch')
+CBC_PATCH = '005-eip93-cbc-dependency.patch'
+CLOCK_PREFIX = 'immortalwrt-clock/'
 
 
 def apply(work, payload):
@@ -87,6 +88,7 @@ class NativeFixes(unittest.TestCase):
     def setup_source(self, base):
         work = base / 'source'
         self.populate(work, 'immortalwrt')
+        self.populate(work, CLOCK_PREFIX.rstrip('/'))
         (work / MAILBOX).write_bytes((FIXTURE / '924-mailbox.patch.fixture').read_bytes())
         ttyd = work / 'feeds/packages/utils/ttyd/Makefile'
         ttyd.parent.mkdir(parents=True)
@@ -107,25 +109,6 @@ class NativeFixes(unittest.TestCase):
         for name in ('npu.c', 'mt76.h', 'mac80211.c'):
             self.assertEqual((mt / name).read_bytes(), self.files['mt76/' + name])
         kernel = base / 'kernel'
-        self.populate(kernel, 'linux-6.18.60')
-        for path in sorted(name for name in self.files if name.startswith('immortalwrt/clock-chain/')):
-            # The caller repairs the original native patch at buildroot layer.
-            patch = (work / RESET).read_bytes() if Path(path).name == Path(RESET).name else self.files[path]
-            if Path(path).name == Path(RESET).name:
-                patch = patch[patch.index(b'--- a/drivers/clk/'):]
-            apply(kernel, patch)
-        clock = (kernel / 'drivers/clk/clk-en7523.c').read_text()
-        self.assertNotIn('val |= assert ?', clock)
-        self.assertIn('val = assert ? 0 : BIT(id % RST_NR_PER_BANK);', clock)
-        self.assertIn('val = assert ? BIT(id % RST_NR_PER_BANK) : 0;', clock)
-        # Masked reset truth table: both banks, assertion states and arbitrary
-        # incoming stack bits. This models assignment, not executing undefined C.
-        for inverted in (False, True):
-            for asserted in (False, True):
-                for stale in (0, 1, 0xffffffff):
-                    expected = int(asserted != inverted)
-                    value = (0 if asserted else 1) if inverted else (1 if asserted else 0)
-                    self.assertEqual(value & 1, expected)
         crypto = (work / 'package/kernel/linux/modules/crypto.mk').read_text()
         eip = crypto.split('define KernelPackage/crypto-hw-eip93\n')[1].split('\nendef')[0]
         self.assertEqual(eip.count('+kmod-crypto-cbc'), 1)
@@ -147,21 +130,6 @@ class NativeFixes(unittest.TestCase):
         self.assertEqual(original.count(notify + command), 1)
         self.assertEqual(npu.read_bytes(), original.replace(notify + command, command + notify, 1))
         return mt
-
-    def test_each_native_repair_is_maintained_and_replayed(self):
-        for name in ROOT_PATCHES:
-            with self.subTest(patch=name), tempfile.TemporaryDirectory() as tmp:
-                work = Path(tmp)
-                self.populate(work, 'immortalwrt')
-                patch = ROOT / 'user/w1700k-patches/patches' / name
-                self.assertTrue(patch.is_file(), 'missing maintained native repair: ' + name)
-                apply(work, patch.read_bytes())
-                if name.startswith('004-'):
-                    self.assertNotIn('val |= assert ?', (work / RESET).read_text())
-                else:
-                    text = (work / 'package/kernel/linux/modules/crypto.mk').read_text()
-                    eip = text.split('define KernelPackage/crypto-hw-eip93\n')[1].split('\nendef')[0]
-                    self.assertIn('+kmod-crypto-cbc', eip)
 
     def test_default_profile_applies_exact_ordered_sources(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -197,25 +165,25 @@ class NativeFixes(unittest.TestCase):
                            env=dict(os.environ, DK_PROFILE=str(recipe / 'user/default')), check=True)
             self.assertEqual((base / '.config').read_text(), config)
 
-    def test_reviewed_openwrt_clock_refresh_uses_native_reset(self):
-        # Independent archived source series exercises the maintained
-        # input-based native reset branch, not an active OpenWrt build.
-        prefix = 'openwrt-clock-refresh/'
+    def test_immortalwrt_uses_native_reset_and_rejects_legacy_clock(self):
+        prefix = CLOCK_PREFIX
         clock_files = sorted(name.removeprefix(prefix) for name in self.files if name.startswith(prefix))
         self.assertEqual(len(clock_files), 19)
         native_reset = next(path for path in clock_files if 'PERSTOUT' in path)
         clock_dir = Path(native_reset).parent
         crypto = 'package/kernel/linux/modules/crypto.mk'
-        legacy_reset_controller = next(name for name in self.files if name.startswith('openwrt/clock-chain/600-12-'))
-        for case in ('reviewed', 'missing', 'drift', 'extra', 'series', 'mixed', 'mixed-controller', 'cbc-drift'):
+        legacy_reset_controller = next(name for name in self.files if name.startswith('legacy-clock/600-12-'))
+        for case in ('reviewed', 'legacy', 'missing', 'drift', 'extra', 'series', 'mixed', 'mixed-controller', 'cbc-drift'):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 recipe = self.recipe(base)
                 work = self.setup_source(base)
-                if case != 'mixed':
-                    (work / RESET).unlink()
-                self.populate(work, prefix.rstrip('/'))
-                if case == 'missing':
+                if case in ('legacy', 'mixed'):
+                    (work / RESET).write_bytes(self.files['legacy-clock/' + Path(RESET).name])
+                if case == 'legacy':
+                    for path in clock_files:
+                        (work / path).unlink()
+                elif case == 'missing':
                     (work / native_reset).unlink()
                 elif case == 'drift':
                     (work / native_reset).write_bytes(b'unreviewed reset\n')
@@ -245,7 +213,7 @@ class NativeFixes(unittest.TestCase):
                 eip = (work / crypto).read_text().split('define KernelPackage/crypto-hw-eip93\n')[1].split('\nendef')[0]
                 self.assertEqual(eip.count('+kmod-crypto-cbc'), 1)
                 kernel = base / 'kernel'
-                self.populate(kernel, 'linux-6.18.64')
+                self.populate(kernel, 'linux-6.18.66')
                 driver = 'drivers/clk/clk-en7523.c'
                 for path in clock_files:
                     patch = (work / path).read_bytes()
@@ -404,9 +372,9 @@ class NativeFixes(unittest.TestCase):
         self.assertFalse(rejected(b'normal', flags={}, ethernet=True))
 
     def test_source_drift_absorption_and_conflicts_stop_before_copy(self):
-        for fault in ('version', 'mirror', 'native-patch', 'native-extra', 'series', 'series-link', 'reset-absorbed', 'cbc-absorbed',
+        for fault in ('version', 'mirror', 'native-patch', 'native-extra', 'series', 'series-link', 'cbc-absorbed',
                       'collision', 'symlink', 'mailbox-drift', 'mailbox-collision',
-                      'mailbox-symlink', 'patch-reject-reset', 'patch-reject-cbc'):
+                      'mailbox-symlink', 'patch-reject-cbc'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 recipe = self.recipe(base)
@@ -426,9 +394,6 @@ class NativeFixes(unittest.TestCase):
                         series.touch()
                     else:
                         series.symlink_to('missing')
-                if fault == 'reset-absorbed':
-                    p = work / RESET
-                    p.write_text(p.read_text().replace('val |= assert ?', 'val = assert ?'))
                 if fault == 'cbc-absorbed':
                     p = work / 'package/kernel/linux/modules/crypto.mk'
                     p.write_text(p.read_text().replace('+kmod-crypto-authenc \\\n', '+kmod-crypto-authenc \\\n\t+kmod-crypto-cbc \\\n'))
@@ -443,18 +408,16 @@ class NativeFixes(unittest.TestCase):
                         p.symlink_to('absent')
                     else:
                         p.write_text('upstream owner\n')
-                if fault.startswith('patch-reject-'):
-                    name = ROOT_PATCHES[int(fault.endswith('cbc'))]
-                    payload = recipe / 'user/w1700k-patches/patches' / name
+                if fault == 'patch-reject-cbc':
+                    payload = recipe / 'user/w1700k-patches/patches' / CBC_PATCH
                     original = payload.read_text()
-                    before_line = ('-+\t\tval |= assert ? 0 : BIT(id % RST_NR_PER_BANK);' if fault.endswith('reset')
-                                   else ' \t+kmod-crypto-authenc \\')
+                    before_line = ' \t+kmod-crypto-authenc \\'
                     self.assertIn(before_line, original)
                     payload.write_text(original.replace(before_line, before_line + ' unreviewed'))
                 before = {str(p.relative_to(work)): p.read_bytes() for p in work.rglob('*') if p.is_file()}
                 result = self.production(work, recipe)
                 self.assertNotEqual(result.returncode, 0, 'unreviewed/absorbed source silently accepted')
-                if fault.startswith('patch-reject-'):
+                if fault == 'patch-reject-cbc':
                     self.assertIn('FAILED', result.stdout)
                 else:
                     diagnostic = ('conflicting mt76 backport' if fault in ('collision', 'symlink') else
@@ -463,8 +426,7 @@ class NativeFixes(unittest.TestCase):
                                   'unreviewed mt76 source' if fault in ('version', 'mirror') else
                                   'unreviewed mt76 native patches' if fault.startswith('native-') else
                                   'unreviewed mt76 patch series' if fault.startswith('series') else
-                                  'unreviewed EIP93 package' if fault == 'cbc-absorbed' else
-                                  'unreviewed Airoha reset source')
+                                  'unreviewed EIP93 package')
                     self.assertIn('ERROR: ' + diagnostic, result.stderr)
                 after = {str(p.relative_to(work)): p.read_bytes() for p in work.rglob('*') if p.is_file()}
                 self.assertEqual(before, after)

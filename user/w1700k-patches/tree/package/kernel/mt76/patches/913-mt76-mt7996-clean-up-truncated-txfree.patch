@@ -13,6 +13,7 @@ change token ownership or reclaim tokens whose completion was not reported.
 
 Validate the first RX word before classification in both the raw DMA
 and skb entrypoints; refresh pointers after a successful header pull.
+Preserve the upstream linear-head bound for TXS.
 
 --- a/mt7996/mac.c
 +++ b/mt7996/mac.c
@@ -74,7 +75,7 @@ and skb entrypoints; refresh pointers after a successful header pull.
  {
  	struct mt7996_dev *dev = container_of(mdev, struct mt7996_dev, mt76);
 -	__le32 *rxd = (__le32 *)skb->data;
--	__le32 *end = (__le32 *)&skb->data[skb->len];
+-	__le32 *end = (__le32 *)&skb->data[skb_headlen(skb)];
 +	__le32 *rxd, *end;
  	enum rx_pkt_type type;
  
@@ -84,7 +85,7 @@ and skb entrypoints; refresh pointers after a successful header pull.
 +	}
 +
 +	rxd = (__le32 *)skb->data;
-+	end = (__le32 *)&skb->data[skb->len];
++	end = (__le32 *)&skb->data[skb_headlen(skb)];
  	type = le32_get_bits(rxd[0], MT_RXD0_PKT_TYPE);
  	if (type != PKT_TYPE_NORMAL) {
  		u32 sw_type = le32_get_bits(rxd[0], MT_RXD0_SW_PKT_TYPE_MASK);

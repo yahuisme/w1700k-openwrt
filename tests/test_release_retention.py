@@ -76,7 +76,14 @@ elif args == GRAPHQL_API:
         else:
             removed = set(map(int, deleted.read_text().splitlines()))
             rows = [row for page in json.loads(Path('pages.json').read_text()) for row in page
-                    if row['id'] not in removed or (row['id'] == 1 and fault == 'stale-deleted-id')]
+                    if row['id'] not in removed or (row['id'] == 1 and fault.startswith('stale-deleted-id'))]
+            if fault == 'deleted-id-reappears-later':
+                post_reads = Path('post-reads')
+                count = int(post_reads.read_text()) + 1 if post_reads.exists() else 1
+                post_reads.write_text(str(count))
+                if count >= 3:
+                    rows.append(dict(id=1, tag_name='unrelated-tag', published_at=None,
+                                     draft=True, prerelease=False))
             if fault == 'tag-reused-after-delete':
                 tag = next(row['tag_name'] for page in json.loads(Path('pages.json').read_text())
                            for row in page if row['id'] == 1)
@@ -100,7 +107,7 @@ elif args == GRAPHQL_API:
 
 elif len(args) == 4 and args[0] == 'api' and '/git/ref/tags/' in args[1] and args[2:] == ['--jq', '.object.sha']:
     print('null' if fault == 'invalid-old-ref' else 'c' * 40)
-    sys.exit(19 if fault == 'old-ref-error' else 0)
+    sys.exit(19 if fault in ('old-ref-error', 'stale-deleted-id-ref-error') else 0)
 elif (len(args) == 2 and args[0] == 'api' and args[1].startswith(release_path)
       and args[1][len(release_path):].isdigit()):
     old_id = int(args[1][len(release_path):])
@@ -415,8 +422,24 @@ class RetentionTests(unittest.TestCase):
 
     def test_deleted_id_still_listed_stops_cleanup(self):
         current, old, previous = release(CURRENT, 3), release(OLD, 1), release(PREVIOUS, 2)
-        result = self.replay([[old, previous, current]], [1], fault='stale-deleted-id', kept_tags=(OLD,))
-        self.assertIn('deleted Release ID 1 is still listed; stopping cleanup', result.stdout)
+        for fault in ('stale-deleted-id', 'stale-deleted-id-ref-error'):
+            with self.subTest(fault=fault):
+                result = self.replay([[old, previous, current]], [1], fault=fault, kept_tags=(OLD,))
+                self.assertIn('Deleted Release ID still listed: 1', result.stderr)
+                self.assertIn('stopping cleanup', result.stdout)
+                if fault.endswith('-ref-error'):
+                    self.assertIn('could not read its ref SHA', result.stdout)
+
+    def test_deleted_id_reappearing_after_two_matching_reads_stops_cleanup(self):
+        current, old, previous = release(CURRENT, 3), release(OLD, 1), release(PREVIOUS, 2)
+        result, calls = self.replay([[old, previous, current]], [1],
+                                    fault='deleted-id-reappears-later', checked=[1, 2], with_calls=True)
+        deleted = calls.index(['api', '--method', 'DELETE', RELEASES + '1'])
+        previous_read = calls.index(['api', RELEASES + '2'])
+        self.assertEqual(calls[deleted + 1:previous_read], [API, API, MAIN, tag_delete(OLD)])
+        self.assertEqual(calls[previous_read:], [['api', RELEASES + '2'], tag_ref(PREVIOUS), API])
+        self.assertIn('Deleted Release ID still listed: 1', result.stderr)
+        self.assertIn('stopping cleanup', result.stdout)
 
     def test_different_release_reusing_tag_only_protects_that_tag(self):
         current, old, previous = release(CURRENT, 3), release(OLD, 1), release(PREVIOUS, 2)

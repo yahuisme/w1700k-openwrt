@@ -442,9 +442,10 @@ jobs:
         current_main
         # The REST list can omit newly published releases even after exact
         # readback succeeds. Require a complete GraphQL inventory instead.
+        deleted_ids=()
         refresh_releases() {
           releases=$(python3 scripts/release_inventory.py) &&
-            eligible=$(python3 scripts/release_retention.py "$SYSTEM" "$VERSION" "$release_id" <<< "$releases")
+            eligible=$(python3 scripts/release_retention.py "$SYSTEM" "$VERSION" "$release_id" "${deleted_ids[@]}" <<< "$releases")
         }
         if refresh_releases; then
           older=$eligible
@@ -477,20 +478,16 @@ jobs:
               echo "::warning::Failed to delete release $tag (ID $old_id)"
               continue
             fi
+            # A previously deleted ID under any tag contradicts DELETE; a
+            # different ID reusing this tag only protects this ref.
+            deleted_ids+=("$old_id")
             if ! refresh_releases ||
-              ! tag_state=$(jq -r --arg id "$old_id" --arg tag "$tag" '
-                if any(.[][]; (.id | tostring) == $id) then "stale"
-                elif any(.[][]; .tag_name == $tag) then "in-use"
-                else "unused" end' <<< "$releases"); then
+              ! tag_unused=$(jq -r --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' <<< "$releases"); then
               echo "::warning::Keeping tag $tag: Release inventory unavailable or inconsistent; stopping cleanup"
               break
             fi
-            if [ "$tag_state" = stale ]; then
-              echo "::warning::Keeping tag $tag: deleted Release ID $old_id is still listed; stopping cleanup"
-              break
-            fi
             [ -n "$tag_sha" ] || continue
-            if [ "$tag_state" != unused ]; then
+            if [ "$tag_unused" != true ]; then
               echo "::warning::Keeping tag $tag: a Release still uses it"
               continue
             fi

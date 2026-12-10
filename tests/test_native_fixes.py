@@ -19,12 +19,12 @@ RESET = 'target/linux/airoha/patches-6.18/609-02-clk-en7523-add-support-for-dedi
 MAILBOX = 'target/linux/airoha/patches-6.18/924-net-airoha-npu-use-coherent-mailbox-dma.patch'
 MAILBOX_ORDER = 'target/linux/airoha/patches-6.18/925-net-airoha-npu-fix-mailbox-notification-ordering.patch'
 MT76 = 'package/kernel/mt76'
-NEW = ('915-mt76-npu-rx-packet-reassembly.patch',
-       '916-mt76-radiotap-tlv-header.patch', '917-mt76-amsdu-subframe-header.patch')
-AMSDU = {
-    '918-mt76-amsdu-station-cleanup.patch': 'ace64631a7a235f8587c58317ef85b0df399ef6814907f8b6dedfb03661c9628',
-    '919-mt76-amsdu-phy-cleanup.patch': '6f28312f265f04248a5540aee071bba3a2acf3c382fb2f3dde409bd99f018379',
-}
+MT76_CHAIN = (
+    '100-wifi-mt76-mt7996-Use-tx_power-from-default-fw-if-EEP.patch',
+    '911-mt76-mt7996-refresh-power-limits-on-txpower-changes.patch',
+    '913-mt76-mt7996-clean-up-truncated-txfree.patch',
+    '914-mt76-mt7996-free-rro-drop-buffers.patch',
+)
 ROOT_PATCHES = ('004-airoha-reset-initialize-value.patch', '005-eip93-cbc-dependency.patch')
 
 
@@ -100,17 +100,12 @@ class NativeFixes(unittest.TestCase):
         for patch in sorted((work / MT76 / 'patches').glob('*.patch')):
             apply(mt, patch.read_bytes())
             names.append(patch.name)
-        self.assertEqual(names[-5:], [*NEW, *AMSDU], 'new fixes not on the native package patch chain')
-        for name, digest in AMSDU.items():
-            self.assertEqual(hashlib.sha256((work / MT76 / 'patches' / name).read_bytes()).hexdigest(), digest)
-        self.assertIn('911-mt76-mt7996-refresh-power-limits-on-txpower-changes.patch', names)
-        # Each backport must have the exact official +/- semantics, not just a
-        # hand-written source-string approximation.
-        for name, sha in zip(NEW, ('a801adb009f70cde062de22976d4d6c7dc13daa8',
-                                  '1a519350810083fce4ae1ab00ff58f02b716f6e0',
-                                  '6145ff0b02f315f8e80af01345cb3bd6caa62b84')):
-            self.assertEqual((work / MT76 / 'patches' / name).read_bytes(),
-                             self.files['official/' + sha + '.patch'])
+        self.assertEqual(names, list(MT76_CHAIN))
+        self.assertEqual((work / MT76 / 'patches' / names[0]).read_bytes(),
+                         self.files[f'immortalwrt/{MT76}/patches/{names[0]}'])
+        # The former 915–919 backports must come from native mt76 now.
+        for name in ('npu.c', 'mt76.h', 'mac80211.c'):
+            self.assertEqual((mt / name).read_bytes(), self.files['mt76/' + name])
         kernel = base / 'kernel'
         self.populate(kernel, 'linux-6.18.60')
         for path in sorted(name for name in self.files if name.startswith('immortalwrt/clock-chain/')):
@@ -289,9 +284,9 @@ class NativeFixes(unittest.TestCase):
                 if depth == 0:
                     body = source[start:index + 2]
                     break
-            # 918 now provides the official A-MSDU prologue as well as 917's
-            # header validation; no normalization is needed for that function.
             self.assertEqual(hashlib.sha256(body.encode()).hexdigest(), identity['sha256'], name)
+        self.assertIn('mt76_rx_amsdu_flush(dev, wcid);', mac)
+        self.assertIn('mt76_rx_amsdu_flush_phy(phy, NULL);', mac)
         # Complete official added lines further bind the model to applied C.
         official = self.files['official/a801adb009f70cde062de22976d4d6c7dc13daa8.patch'].decode()
         for line in official.splitlines():
@@ -409,7 +404,7 @@ class NativeFixes(unittest.TestCase):
         self.assertFalse(rejected(b'normal', flags={}, ethernet=True))
 
     def test_source_drift_absorption_and_conflicts_stop_before_copy(self):
-        for fault in ('version', 'mirror', 'native-patch', 'series', 'series-link', 'reset-absorbed', 'cbc-absorbed',
+        for fault in ('version', 'mirror', 'native-patch', 'native-extra', 'series', 'series-link', 'reset-absorbed', 'cbc-absorbed',
                       'collision', 'symlink', 'mailbox-drift', 'mailbox-collision',
                       'mailbox-symlink', 'patch-reject-reset', 'patch-reject-cbc'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
@@ -420,9 +415,11 @@ class NativeFixes(unittest.TestCase):
                 if fault == 'version':
                     target.write_text(target.read_text().replace(self.manifest['mt76'], '0' * 40))
                 if fault == 'mirror':
-                    target.write_text(target.read_text().replace('3a3844097e66021f21f0ec8508cb740ef6536a2243f74c47fd5a898edb26839f', '0' * 64))
+                    target.write_text(target.read_text().replace(self.manifest['mt76_source_archive_sha256'], '0' * 64))
                 if fault == 'native-patch':
                     next((work / MT76 / 'patches').glob('*.patch')).write_text('unexpected\n')
+                if fault == 'native-extra':
+                    (work / MT76 / 'patches/900-unreviewed.patch.gz').write_bytes(b'extra input\n')
                 if fault in ('series', 'series-link'):
                     series = work / MT76 / 'patches/series'
                     if fault == 'series':
@@ -436,7 +433,7 @@ class NativeFixes(unittest.TestCase):
                     p = work / 'package/kernel/linux/modules/crypto.mk'
                     p.write_text(p.read_text().replace('+kmod-crypto-authenc \\\n', '+kmod-crypto-authenc \\\n\t+kmod-crypto-cbc \\\n'))
                 if fault in ('collision', 'symlink'):
-                    p = work / MT76 / 'patches' / next(iter(AMSDU))
+                    p = work / MT76 / 'patches/913-upstream.patch'
                     p.symlink_to('/dev/null') if fault == 'symlink' else p.write_text('upstream owner\n')
                 if fault == 'mailbox-drift':
                     (work / MAILBOX).write_text('new upstream predecessor\n')
@@ -464,7 +461,7 @@ class NativeFixes(unittest.TestCase):
                                   'unreviewed Airoha NPU mailbox predecessor' if fault == 'mailbox-drift' else
                                   'conflicting Airoha NPU backport' if fault.startswith('mailbox-') else
                                   'unreviewed mt76 source' if fault in ('version', 'mirror') else
-                                  'unreviewed mt76 native patches' if fault == 'native-patch' else
+                                  'unreviewed mt76 native patches' if fault.startswith('native-') else
                                   'unreviewed mt76 patch series' if fault.startswith('series') else
                                   'unreviewed EIP93 package' if fault == 'cbc-absorbed' else
                                   'unreviewed Airoha reset source')

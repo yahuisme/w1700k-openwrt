@@ -19,14 +19,14 @@ QUEUE_DELTA = (
 )
 QUEUE_ENTRY_DELTA = (
     '\t__le32 *rxd = (__le32 *)skb->data;\n'
-    '\t__le32 *end = (__le32 *)&skb->data[skb->len];\n'
+    '\t__le32 *end = (__le32 *)&skb->data[skb_headlen(skb)];\n'
     '\tenum rx_pkt_type type;\n\n',
     '\t__le32 *rxd, *end;\n'
     '\tenum rx_pkt_type type;\n\n'
     '\tif (!pskb_may_pull(skb, sizeof(*rxd))) {\n'
     '\t\tdev_kfree_skb(skb);\n\t\treturn;\n\t}\n\n'
     '\trxd = (__le32 *)skb->data;\n'
-    '\tend = (__le32 *)&skb->data[skb->len];\n',
+    '\tend = (__le32 *)&skb->data[skb_headlen(skb)];\n',
 )
 RAW_ENTRY_DELTA = (
     '\t__le32 *end = (__le32 *)&rxd[len / 4];\n'
@@ -63,7 +63,7 @@ class TxFreeCleanupTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
                          'a22a9a73f3db00e933ee79041dbf41e9d1abe481e1d7c7babffe2ff0d0ec8fbf')
         self.assertEqual(hashlib.sha256(QUEUE_FIXTURE.read_bytes()).hexdigest(),
-                         '27befddc178b6e4c9b3403b97ea724a70af5ddd0d7e84f5bb072e58241998b55')
+                         'e1d19981b1aa97e90e94633fa88d002b78b8ab9dd457d77b9117015a06f7dc76')
         self.assertEqual(hashlib.sha256(CHECK_FIXTURE.read_bytes()).hexdigest(),
                          '8ca542bea25ff041c32d92f122a3fd5b7f9d13fe2043b5b4108eb1aa58eaef00')
         # Apply the actual production patch to immutable official entrypoints.

@@ -1,5 +1,6 @@
 # W1700K published ImmortalWrt recipe d4dd1e90884edf1dd697e0325381d30614377501.
 # FullCone moved to default/ without changing bytes.
+# 911/913 updated for native mt76 e64dbfa64ab35b700e0ebe27f94bcf8392fa0d97; 915–919 absorbed.
 b06198f3eca5e1d6a832dee94788b29600342c407c9448e1262d760dfb44ab75  default/firewall4-fullcone.patch
 b31ba35134e96da038a60bfd73531da7ef72779e94bdde80527c19f8fd324814  w1700k-patches/patches/002-w1700k-cpufreq-resources.patch
 d0cb8690dc4c2db2b21876b8deebc3390c89e7e8d054c87dd2e1f76b34931a0c  w1700k-patches/patches/003-airoha-fan-init.patch
@@ -10,14 +11,9 @@ d5be1acd56980d3e2c13b77a45fc05ece07fd721390a29e60143ec8850ac0db8  w1700k-patches
 1f2226403a444e57c21c268ac5186c7be3525be32da3ba9baa5e57c36f12e945  w1700k-patches/patches/920-wifi-non-mlo-ap-txpower.patch
 4c86b1ee361860ef872ba5a67368afb86f5d95ef77418a78d6f0e2a2990908b0  w1700k-patches/patches/921-wifi-fractional-txpower.patch
 e5b94ad3f5369acea1ed1b68d7543651c2dc8a4e9a35681698bb450b777d9b8b  w1700k-patches/patches/998-single-wiphy.patch
-244fe63f06eab9aa3242653bc79aaf1fa01387cc28adf4d49a9a42629f3e96f8  w1700k-patches/tree/package/kernel/mt76/patches/911-mt76-mt7996-refresh-power-limits-on-txpower-changes.patch
-8c9d046ac1dd5eccf1287caad0a3503c6c16276baf58626d4879e4a5a8c674e1  w1700k-patches/tree/package/kernel/mt76/patches/913-mt76-mt7996-clean-up-truncated-txfree.patch
+4dd21e139e913dd42b8e91b170cf0d83c4b2fb7f0b8a417685ce893332555d61  w1700k-patches/tree/package/kernel/mt76/patches/911-mt76-mt7996-refresh-power-limits-on-txpower-changes.patch
+76d7c5072d9f2c8615b8d5926075f0c7feefab097773d609ef05c8166abbd762  w1700k-patches/tree/package/kernel/mt76/patches/913-mt76-mt7996-clean-up-truncated-txfree.patch
 39c3c9a03e013e2bdea0f67312e40f622840b16d8dc6d57154e86b9d0148622b  w1700k-patches/tree/package/kernel/mt76/patches/914-mt76-mt7996-free-rro-drop-buffers.patch
-6bf8fad09a40e6cb82432f13f9388e19e6d05e44c859b1b3769b7357084bae95  w1700k-patches/tree/package/kernel/mt76/patches/915-mt76-npu-rx-packet-reassembly.patch
-464a03796351a5c5c4c813d95a68a5248082072b3e5a25decd97c5f70cc743fa  w1700k-patches/tree/package/kernel/mt76/patches/916-mt76-radiotap-tlv-header.patch
-2f1bad7b5f00b5f7a43d19c7d60c812a99217efb6e940bd3b612937e0ccca63e  w1700k-patches/tree/package/kernel/mt76/patches/917-mt76-amsdu-subframe-header.patch
-ace64631a7a235f8587c58317ef85b0df399ef6814907f8b6dedfb03661c9628  w1700k-patches/tree/package/kernel/mt76/patches/918-mt76-amsdu-station-cleanup.patch
-6f28312f265f04248a5540aee071bba3a2acf3c382fb2f3dde409bd99f018379  w1700k-patches/tree/package/kernel/mt76/patches/919-mt76-amsdu-phy-cleanup.patch
 11d28960d9cfbf47f9057a1bb28404b5a601c6fccf1ee14fe0498ab4e2998845  w1700k-patches/tree/package/network/utils/iwinfo/patches/998-fix-multi-radio-scan.patch
 7fe2aef0269767a3ba95415a373d8c17d0a34aa952039d0ba837861a504de792  w1700k-patches/tree/package/network/utils/iwinfo/patches/999-fix-txpower-list.patch
 16a42226fff4471547b92ceb0e496166a6cdc436035c8a2e26b23d873188c1f6  w1700k-patches/tree/package/system/procd/patches/001-watchdog-reconcile-timeout.patch

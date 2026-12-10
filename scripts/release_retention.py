@@ -29,7 +29,7 @@ def published_at(row):
     return datetime.fromisoformat(value)
 
 
-def select(pages, system, current, verified_id):
+def select(pages, system, current, verified_id, *deleted_ids):
     if system != 'immortalwrt':
         raise ValueError('unsupported distribution: ' + system)
     current_pattern = rf'{PREFIX}-{REV}-{DATE}_{TIME}'
@@ -55,6 +55,9 @@ def select(pages, system, current, verified_id):
                 raise ValueError('Duplicate release ID or tag across pages')
             ids.add(row['id'])
             inventory[tag] = row
+    for deleted_id in deleted_ids:
+        if deleted_id in ids:
+            raise ValueError(f'Deleted Release ID still listed: {deleted_id}')
     anchor = inventory.get(current)
     if (anchor is None or anchor['id'] != verified_id
             or anchor['draft'] or anchor['prerelease']):
@@ -84,9 +87,9 @@ if __name__ == '__main__':
             release_id, tag, publication = sys.argv[2:]
             check_candidate(data, int(release_id), tag, publication)
         else:
-            system, current, release_id = sys.argv[1:]
+            system, current, release_id, *deleted_ids = sys.argv[1:]
             # All three fields have been validated before emitting shell-readable rows.
-            for old_id, tag, publication in select(data, system, current, int(release_id)):
+            for old_id, tag, publication in select(data, system, current, int(release_id), *map(int, deleted_ids)):
                 print(old_id, tag, publication, sep='\t')
     except (KeyError, ValueError) as error:
         sys.exit(str(error))

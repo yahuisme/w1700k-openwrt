@@ -64,49 +64,40 @@ for file in \
     tree/package/kernel/mt76/patches/911-mt76-mt7996-refresh-power-limits-on-txpower-changes.patch \
     tree/package/kernel/mt76/patches/913-mt76-mt7996-clean-up-truncated-txfree.patch \
     tree/package/kernel/mt76/patches/914-mt76-mt7996-free-rro-drop-buffers.patch \
-    tree/package/kernel/mt76/patches/915-mt76-npu-rx-packet-reassembly.patch \
-    tree/package/kernel/mt76/patches/916-mt76-radiotap-tlv-header.patch \
-    tree/package/kernel/mt76/patches/917-mt76-amsdu-subframe-header.patch \
-    tree/package/kernel/mt76/patches/918-mt76-amsdu-station-cleanup.patch \
-    tree/package/kernel/mt76/patches/919-mt76-amsdu-phy-cleanup.patch \
     tree/package/network/utils/iwinfo/patches/998-fix-multi-radio-scan.patch \
     tree/package/network/utils/iwinfo/patches/999-fix-txpower-list.patch \
     tree/package/system/procd/patches/001-watchdog-reconcile-timeout.patch; do
     [ -s "$PATCH_DIR/$file" ] || { echo "ERROR: Required patch missing or empty: $file" >&2; exit 1; }
 done
-# The backports are reviewed only for this mt76 source and native predecessor set.
-# Stop on absorption/drift instead of overwriting a new upstream patch.
+# The remaining deltas and the formerly backported 915–919 fixes are
+# reviewed together on this source and its native predecessor. Do not
+# override the recipe or accept a source that lacks those native fixes.
 MT76_RECIPE=package/kernel/mt76
 if [ -e "$MT76_RECIPE/patches/series" ] || [ -L "$MT76_RECIPE/patches/series" ]; then
     echo 'ERROR: unreviewed mt76 patch series; review backport order' >&2
     exit 1
 fi
-if [ "$(grep -E '^PKG_(SOURCE_VERSION|MIRROR_HASH):=' "$MT76_RECIPE/Makefile")" != 'PKG_SOURCE_VERSION:=0936617dc529ff9da0385221d3fa6de732231177
-PKG_MIRROR_HASH:=3a3844097e66021f21f0ec8508cb740ef6536a2243f74c47fd5a898edb26839f' ]; then
+if [ "$(grep -E '^PKG_(SOURCE_VERSION|MIRROR_HASH):=' "$MT76_RECIPE/Makefile")" != 'PKG_SOURCE_VERSION:=e64dbfa64ab35b700e0ebe27f94bcf8392fa0d97
+PKG_MIRROR_HASH:=3d5fc3419776b31be6b85db83ad4114d7607d49806617e709b6ad55464e2b60a' ]; then
     echo 'ERROR: unreviewed mt76 source; review backport absorption' >&2
     exit 1
 fi
-for file in \
-    915-mt76-npu-rx-packet-reassembly.patch \
-    916-mt76-radiotap-tlv-header.patch \
-    917-mt76-amsdu-subframe-header.patch \
-    918-mt76-amsdu-station-cleanup.patch \
-    919-mt76-amsdu-phy-cleanup.patch; do
-    target="$MT76_RECIPE/patches/$file"
+for target in "$MT76_RECIPE/patches"/91[134]-*; do
     if [ -e "$target" ] || [ -L "$target" ]; then
-        echo "ERROR: conflicting mt76 backport: $file" >&2
+        echo "ERROR: conflicting mt76 backport: ${target##*/}" >&2
         exit 1
     fi
 done
-MT76_NATIVE=$(cd "$MT76_RECIPE/patches" && sha256sum -- *.patch) || exit 1
-case "$MT76_NATIVE" in
-    'b3bf23c98c163501848a9908f1ef09545eec73ff7c5e1db22bf2f00dd3605a4e  100-wifi-mt76-mt76x02-restart-mac_work-after-a-channel-change.patch
-7dbaad684fa1f3179bd7d42787d777f353f0937869b5a2eb6d1f255784758abb  101-wifi-mt76-mt76x2u-limit-TX-A-MSDUs-to-3-kB-at-SuperSpeed.patch') ;;
-    'b3bf23c98c163501848a9908f1ef09545eec73ff7c5e1db22bf2f00dd3605a4e  100-wifi-mt76-mt76x02-restart-mac_work-after-a-channel-change.patch
-c8aba1f8bd5f76c1e3a7f06d0eb60bab28592cc76fda7c516df64de6111fe4b2  100-wifi-mt76-mt7996-Use-tx_power-from-default-fw-if-EEP.patch
-7dbaad684fa1f3179bd7d42787d777f353f0937869b5a2eb6d1f255784758abb  101-wifi-mt76-mt76x2u-limit-TX-A-MSDUs-to-3-kB-at-SuperSpeed.patch') ;;
-    *) echo 'ERROR: unreviewed mt76 native patches; review backport order' >&2; exit 1 ;;
-esac
+MT76_NATIVE=100-wifi-mt76-mt7996-Use-tx_power-from-default-fw-if-EEP.patch
+if ! (
+    cd "$MT76_RECIPE/patches" || exit 1
+    native=(*)
+    [[ ${#native[@]} -eq 1 && ${native[0]} == "$MT76_NATIVE" && -f "$MT76_NATIVE" && ! -L "$MT76_NATIVE" ]] &&
+        [[ $(sha256sum -- "$MT76_NATIVE") == "c8aba1f8bd5f76c1e3a7f06d0eb60bab28592cc76fda7c516df64de6111fe4b2  $MT76_NATIVE" ]]
+); then
+    echo 'ERROR: unreviewed mt76 native patches; review backport order' >&2
+    exit 1
+fi
 NPU_PATCH_DIR=target/linux/airoha/patches-6.18
 NPU_MAILBOX="$NPU_PATCH_DIR/924-net-airoha-npu-use-coherent-mailbox-dma.patch"
 if [ "$(sha256sum "$NPU_MAILBOX")" != "8b0d5139616b22c03f43ab4c336cce7747859383dc0fab0ac8208b623385eb8b  $NPU_MAILBOX" ]; then

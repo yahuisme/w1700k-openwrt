@@ -5,11 +5,6 @@ user/w1700k-patches/patches/002-w1700k-cpufreq-resources.patch whitespace=-space
 user/w1700k-patches/patches/003-airoha-fan-init.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 user/w1700k-patches/patches/004-airoha-reset-initialize-value.patch whitespace=-blank-at-eol,-space-before-tab
 user/w1700k-patches/patches/005-eip93-cbc-dependency.patch whitespace=-space-before-tab
-user/w1700k-patches/tree/package/kernel/mt76/patches/915-mt76-npu-rx-packet-reassembly.patch whitespace=-blank-at-eol,-space-before-tab
-user/w1700k-patches/tree/package/kernel/mt76/patches/916-mt76-radiotap-tlv-header.patch whitespace=-blank-at-eol,-space-before-tab
-user/w1700k-patches/tree/package/kernel/mt76/patches/917-mt76-amsdu-subframe-header.patch whitespace=-blank-at-eol,-space-before-tab
-user/w1700k-patches/tree/package/kernel/mt76/patches/918-mt76-amsdu-station-cleanup.patch whitespace=-blank-at-eol,-space-before-tab
-user/w1700k-patches/tree/package/kernel/mt76/patches/919-mt76-amsdu-phy-cleanup.patch whitespace=-blank-at-eol,-space-before-tab
 user/w1700k-patches/tree/target/linux/airoha/patches-6.18/925-net-airoha-npu-fix-mailbox-notification-ordering.patch whitespace=-blank-at-eol,-space-before-tab
 user/w1700k-patches/patches/921-wifi-fractional-txpower.patch whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
 tests/fixtures/w1700k-native-fixes/924-mailbox.patch.fixture whitespace=-blank-at-eol,-space-before-tab

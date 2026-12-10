@@ -29,8 +29,7 @@ diff --git a/mt7996/main.c b/mt7996/main.c
 index 560fe30df..c32e7819f 100644
 --- a/mt7996/main.c
 +++ b/mt7996/main.c
-@@ -736,7 +736,50 @@ static int mt7996_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
- 
+@@ -1111,5 +1111,48 @@
  static int mt7996_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
  {
 -	return 0;
@@ -80,7 +79,6 @@ index 560fe30df..c32e7819f 100644
 +	return ret;
  }
  
- static int
 @@ -1025,9 +1068,23 @@ mt7996_link_info_changed(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
  		mt7996_update_mu_group(hw, link, info);
  

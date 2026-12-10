@@ -10,11 +10,8 @@
 | `tree/target/linux/airoha/patches-6.18/745-*` | E2 PCS RX 校准 | [A]/[B]，作者 Gilly |
 | `tree/target/linux/airoha/patches-6.18/746-*` | MDIO 扫描前解除 PHY 复位 | [A]/[B]，作者 Gilly |
 | `tree/package/kernel/mt76/patches/911-*` | 功率变更时刷新固件功率限制 | 作者 Yanghan Ye；适配 OpenW1700k 的 `0011-refresh-power-limits-on-txpower-changes`，SKU 启用沿用官方；本项目移除有效 BSS 功率通知的缓存去重，保留错误日志，不增加自动重试 |
-| `tree/package/kernel/mt76/patches/913-*` | TX-free 消息边界与分片校验，截断后完成已有回收与队列唤醒 | 基于 [C]/[D]；保留异常告警，不增加超时 token 回收 |
+| `tree/package/kernel/mt76/patches/913-*` | TX-free 消息边界与分片校验，截断后完成已有回收与队列唤醒 | 基于 [C]/[D]；保留异常告警及原生 TXS 线性区边界，不增加超时 token 回收 |
 | `tree/package/kernel/mt76/patches/914-*` | RRO 丢弃数据及 skb 分配失败时归还接收缓冲区 | 本项目修复；保留成功路径的 skb 所有权转移 |
-| `tree/package/kernel/mt76/patches/915-*` | 跨 NAPI poll 保留 NPU RX 部分帧、逐描述符推进及 cleanup/DMA read barrier | 原样回移正式 mt76 [a801adb](https://github.com/openwrt/mt76/commit/a801adb009f70cde062de22976d4d6c7dc13daa8)，作者 Lorenzo Bianconi；不使用已关闭 #1169 的旧方案 |
-| `tree/package/kernel/mt76/patches/916-*`、`917-*` | EHT radiotap header 定位与首 A-MSDU 子帧 RFC1042 检查 | 原样配套回移正式 mt76 [1a519350](https://github.com/openwrt/mt76/commit/1a519350810083fce4ae1ab00ff58f02b716f6e0) / [6145ff0](https://github.com/openwrt/mt76/commit/6145ff0b02f315f8e80af01345cb3bd6caa62b84)，作者 Felix Fietkau |
-| `tree/package/kernel/mt76/patches/918-*`、`919-*` | STA 移除及 PHY 注销时清理分段 A-MSDU 暂存 | 原样配套回移正式 mt76 [6a2f145](https://github.com/openwrt/mt76/commit/6a2f14547f724e6c4f882cfb44e81f04e6e82357) / [9a52272](https://github.com/openwrt/mt76/commit/9a5227284c5ab94788eb41c2f1474e4111cc9708)，作者 Eason Lai |
 | `tree/target/linux/airoha/patches-6.18/925-*` | 写完命令字段后再通知 NPU | 仅回移 [OpenWrt #26812 第一提交](https://github.com/openwrt/openwrt/pull/26812/commits/49661833555b360e024950cf0a1466f0cd027cd5)，不增加重试或修改超时 |
 | `patches/004-*` | 旧版原生 `609-02` reset 的两处分支初始化 | 适配 [OpenWrt #26755](https://github.com/openwrt/openwrt/pull/26755)，仅修改两处赋值。使用 [OpenWrt 新版原生时钟补丁组](https://github.com/openwrt/openwrt/commit/583e7f00049e05ea42c087a5a2d23baf775042e8) 时不重复应用 |
 | `patches/005-*` | EIP93 原生软件包依赖 CBC provider | 适配 [OpenWrt #26863](https://github.com/openwrt/openwrt/pull/26863) head `a6f51b8ce24e12275bf578a98df4685c0fb2862e`；仅加 `+kmod-crypto-cbc` |
@@ -40,7 +37,7 @@
 ## 应用方式
 
 - `002`、`003`、`004`（仅旧版）、`005`、`921` → `920`：在固件源码根目录应用。`004` 修正原生内核补丁，`005` 独立校验并修正 EIP93 软件包依赖。新版时钟补丁组和旧版 `609-02` 只能二选一，未知来源停止构建。平台 `925` 接在原生 coherent mailbox `924` 后。
-- mt76 保留 `0936617dc529ff9da0385221d3fa6de732231177`，不整体更新 master。`user/default/custom.sh` 校验源码版本、哈希和官方前置补丁；来源漂移或新增 ID 冲突时停止，先检查上游是否已包含修复。
+- mt76 随官方 `master` 配方选择，不覆盖源码版本；当前验收输入为 `e64dbfa64ab35b700e0ebe27f94bcf8392fa0d97`。`user/default/custom.sh` 校验源码版本、归档哈希及原生补丁清单；漂移或与保留补丁冲突时停止复核。现行顺序为原生 EEPROM `100` → 本地 `911` → `913` → `914`。
 - `user/default` 显式预装 `kmod-crypto-hw-eip93` 和 `kmod-crypto-cbc`；正式 final.config、设备 manifest 和 staging 校验均要求这两个包。
 - `610`：复制到 wireless-regdb 补丁目录，在官方 `500`、`600` 后应用；原生 `600` 缺失或字节变化时停止，先复核剩余差异。
 - `998`：复制到 LuCI 的 luci-mod-status 补丁目录，由 LuCI 构建流程应用。
@@ -65,7 +62,7 @@
 
 官方优先，保留必要修复与既定定制；官方吸收后验证移除。必要补丁缺失或应用失败即停止构建。
 
-不保留原 `912` MCU 统计改造：没有 W1700K 实测收益，恢复官方统计路径；`911`、`913`、`914` 不依赖它，分别保留功率刷新、TX-free 边界/收尾及 RRO 缓冲区归还修复。先应用官方前置补丁，再按 `911 → 913 → 914 → 915 → 916 → 917 → 918 → 919` 的顺序应用本地补丁。
+不保留原 `912` MCU 统计改造：没有 W1700K 实测收益。原 `915–919` 已由配方选择的 mt76 提供，不重复应用：NPU RX 跨 poll 重组与清理 [a801adb](https://github.com/openwrt/mt76/commit/a801adb009f70cde062de22976d4d6c7dc13daa8)、EHT radiotap 与首 A-MSDU 子帧检查 [1a519350](https://github.com/openwrt/mt76/commit/1a519350810083fce4ae1ab00ff58f02b716f6e0) / [6145ff0](https://github.com/openwrt/mt76/commit/6145ff0b02f315f8e80af01345cb3bd6caa62b84)，以及 STA 移除和 PHY 注销的 A-MSDU 清理 [6a2f145](https://github.com/openwrt/mt76/commit/6a2f14547f724e6c4f882cfb44e81f04e6e82357) / [9a52272](https://github.com/openwrt/mt76/commit/9a5227284c5ab94788eb41c2f1474e4111cc9708)。
 
 watchdog 默认 `30 → 28` 已能通过官方 `GETTIMEOUT` 回读，不再读取 sysfs 或增加 500ms 喂狗。保留的是组合请求先设置 frequency、后协商 timeout 时的周期一致性修复，含 pending timer 重排、stopped/offline 行为及双 ioctl 失败时的 last-confirmed 上界。不支持一秒超时的次秒喂狗；不据源码契约宣称所有机型或硬件均已验收。
 

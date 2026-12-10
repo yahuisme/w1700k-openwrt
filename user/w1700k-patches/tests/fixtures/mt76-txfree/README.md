@@ -1,10 +1,10 @@
 # TX-free 源码夹具
 
-`mt7996/mac.c` 是不可变的官方 `mt7996_mac_tx_free()` 原始函数；`mt7996/queue_rx_skb.c` 是同版官方 `mt7996_queue_rx_skb()` 原始函数。均取自 openwrt/mt76 提交 `0936617dc529ff9da0385221d3fa6de732231177`，第二个函数仅去掉末尾额外空行；`mt7996/rx_check.c` 保留同版原始 DMA 分类入口。
+`mt7996/mac.c` 与 `mt7996/rx_check.c` 是 openwrt/mt76 `0936617dc529ff9da0385221d3fa6de732231177` 的原始 `mt7996_mac_tx_free()` 和 DMA 分类入口。`mt7996/queue_rx_skb.c` 取自现行 `e64dbfa64ab35b700e0ebe27f94bcf8392fa0d97`，与旧夹具唯一差异是原生 TXS 改用 `skb_headlen(skb)`。完整现行源码链另由 `tests/test_native_fixes.py` 回放。
 
 - 原始文件 SHA-256：`afbb328d9711a5eb335c3f36230b25cbe26fb66154fe9738b157ccff23e9899f`
 - TXFREE 函数 SHA-256：`a22a9a73f3db00e933ee79041dbf41e9d1abe481e1d7c7babffe2ff0d0ec8fbf`
-- queue_rx_skb 函数 SHA-256：`27befddc178b6e4c9b3403b97ea724a70af5ddd0d7e84f5bb072e58241998b55`
+- queue_rx_skb 函数 SHA-256：`e1d19981b1aa97e90e94633fa88d002b78b8ab9dd457d77b9117015a06f7dc76`
 - rx_check 函数 SHA-256：`8ca542bea25ff041c32d92f122a3fd5b7f9d13fe2043b5b4108eb1aa58eaef00`
 - 原文件许可：BSD-3-Clause-Clear；Copyright (C) 2022 MediaTek Inc.
 

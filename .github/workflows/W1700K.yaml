@@ -53,10 +53,14 @@ jobs:
       run: mkdir -p dlcache && python3 scripts/cache_recovery.py restore dl dlcache dlarchive unused --restored '${{ steps.dl.outputs.cache-matched-key }}' --outcome '${{ steps.dl.outcome }}' >> "$GITHUB_OUTPUT"
     - name: Prepare build environment
       id: environment
+      env:
+        RESTORED_DL_KEY: ${{ steps.dl_restore.outputs.matched-key }}
       run: |
         mkdir -p build-record openwrt_bin ghcache dlcache tcarchive ccarchive dlarchive tbarchive
 
-        sudo python3 scripts/dlcache.py prepare dlcache "$RUNNER_TEMP/dlcache-before.json"
+        # The runner owns GITHUB_OUTPUT, not the elevated cache helper.
+        # shellcheck disable=SC2024
+        sudo python3 scripts/dlcache.py prepare dlcache "$RUNNER_TEMP/dlcache-before.json" --restored "${RESTORED_DL_KEY:-}" >> "$GITHUB_OUTPUT"
         [ -f "user/default/config.diff" ] || { echo "::error::config.diff not found"; exit 1; }
 
         IMAGE=w1700k-builder:local
@@ -164,7 +168,7 @@ jobs:
     - name: Download sources
       id: download
       env:
-        RESTORED_DL_KEY: ${{ steps.dl_restore.outputs.matched-key }}
+        RESTORED_DL_KEY: ${{ steps.environment.outputs.matched-key }}
       run: |
         # Restore host tools before download; keep cold download work for compilation.
         download_sources() {

@@ -14,6 +14,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SYSTEM = 'immortalwrt'
 VENDOR_ECC = 'sys/class/mtd/mtd0/ecc_failures'
+FACTORY_BLOB = 'tmp/factory-build/factory.bin'
 
 
 class InstallerSourceTest(unittest.TestCase):
@@ -251,7 +252,7 @@ read -r answer
         self.assertNotEqual(p.returncode, 0, p.stdout)
         self.assertIn("stage=verify payload", p.stdout)
         self.assertEqual(self.calls, "", p.stdout)
-        self.assertFalse((self.root / "installer/factory.bin").exists())
+        self.assertFalse((self.root / FACTORY_BLOB).exists())
 
     def test_cmp_capability_is_proved_before_any_ubi_mutation(self):
         for body in ('[ "$1" != -n ] || exit 2\nexec /bin/busybox cmp "$@"\n',
@@ -265,7 +266,7 @@ read -r answer
                 self.assertIn('cmp -n capability check failed', result.stdout)
                 self.assertEqual(self.calls, '', result.stdout)
                 self.assertEqual(list((self.root / 'tmp').iterdir()), [])
-                self.assertFalse((self.root / 'installer/factory.bin').exists())
+                self.assertFalse((self.root / FACTORY_BLOB).exists())
         (self.root / 'bin/cmp').unlink()
         (self.root / 'bin/cmp').symlink_to('busybox')
         result = self.run_installer('no\n')
@@ -285,7 +286,7 @@ read -r answer
                     self.assertIn(f"{key}_mac invalid", result.stdout)
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertEqual(self.calls, "", result.stdout)
-                    self.assertFalse((self.root / "installer/factory.bin").exists())
+                    self.assertFalse((self.root / FACTORY_BLOB).exists())
 
     def test_missing_payload_manifest_stops_before_erase(self):
         (self.root / "installer/payload.sha256").unlink()
@@ -338,7 +339,7 @@ read -r answer
                 self.assertEqual(p.returncode, 0, p.stdout)
                 self.assertIn("User aborted", p.stdout)
                 self.assertEqual(self.calls, "")
-                self.assertFalse((self.root / "installer/factory.bin").exists())
+                self.assertFalse((self.root / FACTORY_BLOB).exists())
 
     def test_reboot_failure_stage(self):
         self.stub("reboot", "exit 9\n")
@@ -354,12 +355,17 @@ read -r answer
         self.assertIn("Install complete", p.stdout)
         self.assertNotIn("readback failed", p.stdout)
         self.assertFalse((self.root / 'tmp/factory-build/readback.bin').exists())
-        factory = (self.root / "installer/factory.bin").read_bytes()
+        factory = (self.root / FACTORY_BLOB).read_bytes()
+        self.assertFalse((self.root / 'installer/factory.bin').exists())
         self.assertEqual(len(factory), 0x10000)
-        self.assertEqual(factory[:0x1e00], b"\x90\x79"+b"E"*(0x1e00-2))
-        self.assertEqual(factory[0x5000:0x5006], bytes.fromhex("021122334455"))
-        self.assertEqual(factory[0x7000:0x7003], b"FAN")
-        self.assertEqual(factory[0x8000:0x8006], b"SERIAL")
+        expected = bytearray(0x10000)
+        expected[:0x1e00] = b"\x90\x79" + b"E" * (0x1e00 - 2)
+        expected[0x5000:0x5006] = bytes.fromhex('021122334455')
+        expected[0x6000:0x6006] = bytes.fromhex('021122334466')
+        expected[0x7000:0x7003] = b'FAN'
+        expected[0x8000:0x8006] = b'SERIAL'
+        self.assertEqual(factory, expected)
+        self.assertEqual((self.root / 'dev/ubi0_2').read_bytes(), factory + b'\xff\xff')
 
     def test_hex_conversion_failure_stops_before_erase(self):
         self.stub("sed", "exit 8\n")
@@ -404,7 +410,7 @@ exec /bin/busybox dd "$@"
                 with self.subTest(when=when, value=value):
                     self.put('calls', '')
                     self.put('vendor-reads', '')
-                    (self.root / 'installer/factory.bin').unlink(missing_ok=True)
+                    (self.root / FACTORY_BLOB).unlink(missing_ok=True)
                     self.put(VENDOR_ECC, '4\n')
                     if when == 'before':
                         if value is None:
@@ -428,7 +434,7 @@ exec /bin/busybox dd "$@"
                     self.assertIn('stage=read factory data', result.stdout)
                     self.assertIn('mtd0/ecc_failures', result.stdout)
                     self.assertEqual(self.calls, '', result.stdout)
-                    self.assertFalse((self.root / 'installer/factory.bin').exists())
+                    self.assertFalse((self.root / FACTORY_BLOB).exists())
                     self.assertEqual((self.root / 'vendor-reads').read_text(), 'probe\n' if when == 'after' else '')
 
     def test_factory_ecc_changes_stop_even_when_vendor_reads_succeed(self):
@@ -436,7 +442,7 @@ exec /bin/busybox dd "$@"
             with self.subTest(read=read, count=count):
                 self.put(VENDOR_ECC, '4\n')
                 self.put('calls', '')
-                (self.root / 'installer/factory.bin').unlink(missing_ok=True)
+                (self.root / FACTORY_BLOB).unlink(missing_ok=True)
                 self.stub('hexdump', f'''/bin/busybox hexdump "$@" || exit $?
 if [ "{read}" = probe ] && [ "$2" = -s ]; then echo {count} > /{VENDOR_ECC}; fi
 ''')
@@ -453,7 +459,7 @@ esac
                 self.assertIn('mtd0/ecc_failures changed', result.stdout)
                 self.assertIn('original backup from this device', result.stdout)
                 self.assertEqual(self.calls, '', result.stdout)
-                self.assertFalse((self.root / 'installer/factory.bin').exists())
+                self.assertFalse((self.root / FACTORY_BLOB).exists())
 
     def test_probe_io_error_is_not_a_magic_miss_and_does_not_skip(self):
         with (self.root / "dev/mtd0").open("r+b") as f:
@@ -481,7 +487,7 @@ exec /bin/busybox hexdump "$@"
                 self.assertEqual(failed.returncode, status, failed.stdout)
                 self.assertEqual(probes.read_text().splitlines(), [str(0x405000)])
                 self.assertEqual(self.calls, '', failed.stdout)
-                self.assertFalse((self.root / 'installer/factory.bin').exists())
+                self.assertFalse((self.root / FACTORY_BLOB).exists())
                 self.assertIn('EEPROM probe read failed at /dev/mtd0 offset 0x00405000', failed.stdout)
                 self.assertNotIn('factory partition not found', failed.stdout)
         self.put('probe_fault', '')
@@ -491,7 +497,7 @@ exec /bin/busybox hexdump "$@"
         self.assertIn('found factory partition at offset 00425000', control.stdout)
         self.assertIn('Install complete', control.stdout)
         self.assertIn('ubiformat /dev/mtd2 -y', self.calls)
-        factory = (self.root / 'installer/factory.bin').read_bytes()
+        factory = (self.root / FACTORY_BLOB).read_bytes()
         self.assertEqual(factory[:0x1e00], b"\x90\x79" + b"E" * (0x1e00 - 2))
 
     def test_bad_magic_never_erases(self):
@@ -553,7 +559,7 @@ exec /bin/busybox sh "$@"
                       '9223372036854775807', '6148914691236517205', '9' * 100):
             with self.subTest(value=value):
                 self.put('calls', '')
-                (self.root / 'installer/factory.bin').unlink(missing_ok=True)
+                (self.root / FACTORY_BLOB).unlink(missing_ok=True)
                 if value is None:
                     (self.root / path).unlink()
                 else:
@@ -563,7 +569,7 @@ exec /bin/busybox sh "$@"
                 self.assertIn('Invalid erase size', result.stdout)
                 self.assertIn('stage=read factory data', result.stdout)
                 self.assertEqual(self.calls, '', result.stdout)
-                self.assertFalse((self.root / 'installer/factory.bin').exists())
+                self.assertFalse((self.root / FACTORY_BLOB).exists())
         self.put(path, '131072\n')
         for _ in range(2):
             self.put('calls', '')
@@ -602,6 +608,7 @@ exec /bin/busybox dd "$@"
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn('Factory blob length must be 65536 bytes', result.stdout)
         self.assertEqual(self.calls, '', result.stdout)
+        self.assertEqual((self.root / FACTORY_BLOB).stat().st_size, 65535)
 
     def test_vendor_reads_are_byte_exact_and_take_one_bounded_block_each(self):
         raw = bytearray((self.root / 'dev/mtd0').read_bytes())

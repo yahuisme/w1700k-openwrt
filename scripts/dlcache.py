@@ -61,7 +61,7 @@ def write_state(state, current):
             pending.unlink(missing_ok=True)
 
 
-def prepare(root, state):
+def prepare(root, state, restored=''):
     # Never let a failed snapshot leave usable state from a previous attempt.
     try:
         mode = state.lstat().st_mode
@@ -76,11 +76,13 @@ def prepare(root, state):
         print(f'::warning::Download cache input rejected; starting cold: {exc}', file=sys.stderr)
         # Do not mount an input tree that could not be validated.
         clear_restored('dl', root)
+        restored = ''
         current = fingerprint(root)
     try:
         write_state(state, current)
     except OSError as exc:
         print(f'::warning::Download cache baseline unavailable; save disabled: {exc}', file=sys.stderr)
+    return restored
 
 
 def changed(root, state, restored):
@@ -113,7 +115,7 @@ def main():
     if args.mode == 'snapshot':
         snapshot(args.root, args.state)
     elif args.mode == 'prepare':
-        prepare(args.root, args.state)
+        print('matched-key=' + prepare(args.root, args.state, args.restored))
     else:
         save = changed(args.root, args.state, args.restored)
         print('save=' + str(save).lower())

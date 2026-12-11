@@ -1,4 +1,6 @@
 """Production caller + ordered exact source replay; no kernel C/hardware execution."""
+import bz2
+import gzip
 import hashlib
 import io
 import json
@@ -18,6 +20,7 @@ FIXTURE = ROOT / 'tests/fixtures/w1700k-native-fixes'
 RESET = 'target/linux/airoha/patches-6.18/609-02-clk-en7523-add-support-for-dedicated-PCIe-PERSTOUT-r.patch'
 MAILBOX = 'target/linux/airoha/patches-6.18/924-net-airoha-npu-use-coherent-mailbox-dma.patch'
 MAILBOX_ORDER = 'target/linux/airoha/patches-6.18/925-net-airoha-npu-fix-mailbox-notification-ordering.patch'
+PLATFORM = 'target/linux/airoha/an7581/base-files/lib/upgrade/platform.sh'
 MT76 = 'package/kernel/mt76'
 MT76_CHAIN = (
     '100-wifi-mt76-mt7996-Use-tx_power-from-default-fw-if-EEP.patch',
@@ -89,6 +92,12 @@ class NativeFixes(unittest.TestCase):
         work = base / 'source'
         self.populate(work, 'immortalwrt')
         self.populate(work, CLOCK_PREFIX.rstrip('/'))
+        platform = work / PLATFORM
+        platform.parent.mkdir(parents=True, exist_ok=True)
+        original = (FIXTURE / 'platform.sh.fixture').read_bytes()
+        self.assertEqual(hashlib.sha256(original).hexdigest(),
+                         'ef1eca528ed6d56c1d1f6c89e3588db1426c1653164b370490e4cda627025d22')
+        platform.write_bytes(original)
         (work / MAILBOX).write_bytes((FIXTURE / '924-mailbox.patch.fixture').read_bytes())
         ttyd = work / 'feeds/packages/utils/ttyd/Makefile'
         ttyd.parent.mkdir(parents=True)
@@ -173,7 +182,9 @@ class NativeFixes(unittest.TestCase):
         clock_dir = Path(native_reset).parent
         crypto = 'package/kernel/linux/modules/crypto.mk'
         legacy_reset_controller = next(name for name in self.files if name.startswith('legacy-clock/600-12-'))
-        for case in ('reviewed', 'legacy', 'missing', 'drift', 'extra', 'series', 'mixed', 'mixed-controller', 'cbc-drift'):
+        for case in ('reviewed', 'legacy', 'missing', 'drift', 'extra', 'series', 'mixed',
+                     'mixed-controller', 'mixed-gzip', 'mixed-bzip2', 'mixed-plaintext',
+                     'extra-native-gzip', 'extra-followup-bzip2', 'mixed-symlink', 'cbc-drift'):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 recipe = self.recipe(base)
@@ -193,6 +204,20 @@ class NativeFixes(unittest.TestCase):
                     (work / clock_dir / 'series').write_text(Path(native_reset).name + '\n')
                 elif case == 'mixed-controller':
                     (work / clock_dir / Path(legacy_reset_controller).name).write_bytes(self.files[legacy_reset_controller])
+                elif case in ('mixed-gzip', 'mixed-bzip2', 'mixed-plaintext'):
+                    name = Path(legacy_reset_controller).name
+                    old = self.files[legacy_reset_controller]
+                    filename, data = {'mixed-gzip': (name + '.gz', gzip.compress(old)),
+                                      'mixed-bzip2': (name + '.bz2', bz2.compress(old)),
+                                      'mixed-plaintext': (name.removesuffix('.patch'), old)}[case]
+                    (work / clock_dir / filename).write_bytes(data)
+                elif case == 'extra-native-gzip':
+                    (work / (native_reset + '.gz')).write_bytes(gzip.compress(self.files[prefix + native_reset]))
+                elif case == 'extra-followup-bzip2':
+                    followup = next(path for path in clock_files if Path(path).name.startswith('600-08-'))
+                    (work / (followup + '.bz2')).write_bytes(bz2.compress(self.files[prefix + followup]))
+                elif case == 'mixed-symlink':
+                    (work / clock_dir / (Path(legacy_reset_controller).name + '.gz')).symlink_to('not-present')
                 elif case == 'cbc-drift':
                     p = work / crypto
                     p.write_text(p.read_text().replace('  TITLE:=MTK EIP93 crypto module',
@@ -229,6 +254,37 @@ class NativeFixes(unittest.TestCase):
                 self.assertIn('val = readl(addr);\n\tif (assert ^ inverted)\n'
                               '\t\tval |= BIT(id % RST_NR_PER_BANK);\n\telse\n'
                               '\t\tval &= ~BIT(id % RST_NR_PER_BANK);\n\twritel(val, addr);', reset)
+
+    def test_w1700k_calls_native_fit_check(self):
+        from installer_fit_fixture import make_fit
+        from scripts.installer_payload import verify_fit
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            work = self.setup_source(base)
+            result = self.production(work, self.recipe(base))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            make_fit(base, kernel=gzip.compress(b'normal test payload'))
+            image = base / 'fixture.itb'
+            verify_fit(image)
+            program = r'''
+. "$1"
+board_name() { printf '%s\n' "$BOARD"; }
+fit_check_image() { printf '%s\n' "$1"; return "$RESULT"; }
+shift
+platform_check_image "$@"
+'''
+            for board, status, args, expected, called in (
+                    ('gemtek,w1700k-ubi', 0, [image], 0, True),
+                    ('gemtek,w1700k-ubi', 74, [image], 74, True),
+                    ('gemtek,w1700k-ubi', 0, [image, image], 1, False),
+                    ('gemtek,xr1710g-ubi', 74, [image], 74, True),
+                    ('other,board', 74, [image], 0, False)):
+                with self.subTest(board=board, status=status, argc=len(args)):
+                    result = subprocess.run(['busybox', 'ash', '-c', program, 'test', work / PLATFORM, *args],
+                                            env=dict(os.environ, BOARD=board, RESULT=str(status)),
+                                            text=True, capture_output=True)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                     (expected, str(image) + '\n' if called else '', ''))
 
     def check_source_models(self, mt):
         npu = (mt / 'npu.c').read_text()
@@ -432,11 +488,12 @@ class NativeFixes(unittest.TestCase):
                 self.assertEqual(before, after)
 
 
-class Eip93Acceptance(unittest.TestCase):
+class RequiredKmodAcceptance(unittest.TestCase):
     def test_final_config_and_device_manifest(self):
         from test_release_safety import ReleaseTests, MATRIX
-        for package in ('kmod-crypto-hw-eip93', 'kmod-crypto-cbc'):
-            for fault in ('valid', 'absent', 'module', 'disabled', 'duplicate', 'conflict', 'manifest-missing', 'manifest-duplicate', 'manifest-absent', 'manifest-empty', 'manifest-symlink'):
+        for package in ('kmod-crypto-hw-eip93', 'kmod-crypto-cbc', 'kmod-br-netfilter'):
+            for fault in ('valid', 'absent', 'module', 'disabled', 'duplicate', 'conflict', 'conflict-disabled',
+                          'manifest-missing', 'manifest-duplicate', 'manifest-absent', 'manifest-empty', 'manifest-symlink'):
                 with self.subTest(package=package, fault=fault), tempfile.TemporaryDirectory() as tmp:
                     base = Path(tmp)
                     output, _ = ReleaseTests().fixture(base)
@@ -446,13 +503,15 @@ class Eip93Acceptance(unittest.TestCase):
                     self.assertEqual(text.count(selected), 1)
                     if fault == 'absent': text = text.replace(selected, '')
                     if fault == 'module': text = text.replace(selected, selected.replace('=y', '=m'))
-                    if fault == 'disabled': text = text.replace(selected, '# CONFIG_PACKAGE_' + package + ' is not set\n')
+                    disabled = '# CONFIG_PACKAGE_' + package + ' is not set\n'
+                    if fault == 'disabled': text = text.replace(selected, disabled)
                     if fault == 'duplicate': text += selected
                     if fault == 'conflict': text += selected.replace('=y', '=m')
+                    if fault == 'conflict-disabled': text += disabled
                     config.write_text(text)
                     image = MATRIX['system'] + '-airoha-an7581-gemtek_w1700k-ubi'
                     manifest = output / (image + '.manifest')
-                    entries = ['kmod-crypto-hw-eip93 - 6.18.60-r1', 'kmod-crypto-cbc - 6.18.60-r1']
+                    entries = manifest.read_text().splitlines()
                     if fault == 'manifest-missing': entries = [x for x in entries if not x.startswith(package + ' - ')]
                     if fault == 'manifest-duplicate': entries += [next(x for x in entries if x.startswith(package + ' - '))]
                     manifest.write_text('\n'.join(entries) + '\n')

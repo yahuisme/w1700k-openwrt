@@ -36,6 +36,7 @@ CONFIG += ''.join(f'CONFIG_PACKAGE_{pkg}=y\n' for pkg in (
     'kmod-netlink-diag'))
 APK, WPAD, CURL_TLS = 'apk-openssl', 'wpad-openssl', 'OPENSSL'
 CONFIG += 'CONFIG_PACKAGE_kmod-crypto-hw-eip93=y\nCONFIG_PACKAGE_kmod-crypto-cbc=y\n'
+CONFIG += 'CONFIG_PACKAGE_kmod-br-netfilter=y\n'
 CONFIG += f'CONFIG_PACKAGE_{APK}=y\nCONFIG_PACKAGE_{WPAD}=y\nCONFIG_LIBCURL_{CURL_TLS}=y\n'
 
 
@@ -46,7 +47,8 @@ class ReleaseTests(unittest.TestCase):
         output.mkdir(parents=True)
         (base / '.config').write_text(CONFIG)
         manifest = output / (IMAGE.removesuffix('-squashfs-sysupgrade.itb') + '.manifest')
-        manifest.write_text('kmod-crypto-hw-eip93 - 6.18.60-r1\nkmod-crypto-cbc - 6.18.60-r1\n')
+        manifest.write_text('kmod-crypto-hw-eip93 - 6.18.60-r1\nkmod-crypto-cbc - 6.18.60-r1\n'
+                            'kmod-br-netfilter - 6.18.60-r1\n')
         (output / IMAGE).write_bytes(b'fixture-not-firmware')
         source, chain = installer_fixture(base, output, IMAGE)
         data = {'target': 'airoha/an7581', 'version_code': 'r123-abcdef', 'git_commit': source, 'profiles': {

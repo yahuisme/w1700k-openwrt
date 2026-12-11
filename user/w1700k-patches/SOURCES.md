@@ -9,6 +9,7 @@
 | Airoha | `925` | 先写命令再通知 NPU；[OpenWrt #26812 首个提交](https://github.com/openwrt/openwrt/pull/26812/commits/49661833555b360e024950cf0a1466f0cd027cd5) |
 | 风扇 | `003` | 只初始化识别到的 NCT7802，写入失败时尝试恢复自动控制；[OpenWrt #26929](https://github.com/openwrt/openwrt/pull/26929) |
 | EIP93 | `005` | 补 CBC 软件包依赖；[OpenWrt #26863](https://github.com/openwrt/openwrt/pull/26863) |
+| 原生升级 | `006` | W1700K 与同平台机型共用 `fit_check_image`；本项目 |
 | mt76 | `911` | 刷新发射功率限制；适配 Yanghan Ye 的 OpenW1700k `0011` |
 | mt76 | `913`、`914` | 截断 TX-free 仍完成已处理项的回收；归还 RRO 丢弃路径的缓冲区；[OpenW1700k 原修复][C] / [后续修正][D]（`913`）、本项目（`914`） |
 | 无线功率 | `610` | 保留 US 高频 5 GHz 与 6 GHz 的本地规则；[OpenW1700k][A] |

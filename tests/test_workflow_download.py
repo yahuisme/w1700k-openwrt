@@ -102,7 +102,7 @@ download:
                     (root / 'fault').touch()
                 outputs = root / 'outputs'
                 outputs.touch()
-                values = {'steps.dl_restore.outputs.matched-key': 'dl-fixture'}
+                values = {'steps.environment.outputs.matched-key': 'dl-fixture'}
                 result = subprocess.run(['bash', '-e', '-c', stubs + download['run']], cwd=root,
                                         env=dict(os.environ, DK_OPENWRT=tmp, GITHUB_OUTPUT=str(outputs),
                                                  MODE=mode, **render_env(download, values)),
@@ -190,7 +190,7 @@ download:
                 outputs = root / 'outputs'
                 outputs.touch()
                 download = step('Download sources')
-                values = {'steps.dl_restore.outputs.matched-key': restored}
+                values = {'steps.environment.outputs.matched-key': restored}
                 env = dict(os.environ, DK_OPENWRT=tmp, LOG=str(root / 'calls'), EXPECTED_UMASK='0022',
                            FAIL_DOWNLOAD=str(failure).lower(), GITHUB_OUTPUT=str(outputs),
                            **render_env(download, values))

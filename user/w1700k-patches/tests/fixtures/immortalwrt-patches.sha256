@@ -5,6 +5,7 @@ b06198f3eca5e1d6a832dee94788b29600342c407c9448e1262d760dfb44ab75  default/firewa
 b31ba35134e96da038a60bfd73531da7ef72779e94bdde80527c19f8fd324814  w1700k-patches/patches/002-w1700k-cpufreq-resources.patch
 d0cb8690dc4c2db2b21876b8deebc3390c89e7e8d054c87dd2e1f76b34931a0c  w1700k-patches/patches/003-airoha-fan-init.patch
 88297af9abcb9dff1356ca3016992c8d786544e99c094f9e33ee9f6a84c99f71  w1700k-patches/patches/005-eip93-cbc-dependency.patch
+5c4f980a46eecda06907fead0667bd369536a5c76a33c4dd47aec53f35ad153e  w1700k-patches/patches/006-w1700k-native-fit-check.patch
 5ae06c7a471ba12264569232e4cf7fc216796efd5c2286f539fa94d61fcd2485  w1700k-patches/patches/110-run-libuv-loop.patch
 d5be1acd56980d3e2c13b77a45fc05ece07fd721390a29e60143ec8850ac0db8  w1700k-patches/patches/610-w1700k-power-30.patch
 1f2226403a444e57c21c268ac5186c7be3525be32da3ba9baa5e57c36f12e945  w1700k-patches/patches/920-wifi-non-mlo-ap-txpower.patch

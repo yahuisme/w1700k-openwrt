@@ -157,6 +157,14 @@ class InstallerBuild(unittest.TestCase):
                 return real_write(path, data)
             calls, seed_sets, frozen = [], [], {}
             copied_lean, copied_outer = [], []
+            profiles_reads = []
+            real_read_text = Path.read_text
+
+            def read_text(path, *args, **kwargs):
+                if path == directory / 'profiles.json':
+                    profiles_reads.append(len(calls))
+                return real_read_text(path, *args, **kwargs)
+
             original_copy2 = shutil.copy2
 
             def copy2(a, b, *args, **kwargs):
@@ -277,6 +285,7 @@ class InstallerBuild(unittest.TestCase):
                  patch.object(helper, 'verify_embedded') as embedded_check, \
                  patch.object(Path, 'rename', stage_rename), \
                  patch.object(Path, 'replace', replace), \
+                 patch.object(Path, 'read_text', read_text), \
                  patch.object(Path, 'write_text', write_text), \
                  patch.object(Path, 'write_bytes', write), \
                  patch.object(helper.shutil, 'copytree', side_effect=restore_copy), \
@@ -336,6 +345,7 @@ class InstallerBuild(unittest.TestCase):
                     # A process that could not clean up can leave only the image.
                     (directory / output).write_bytes(b'uncommitted outer image')
                     calls.clear()
+                    profiles_reads.clear()
                     seed_sets.clear()
                     frozen.clear()
                     copied_lean.clear()
@@ -352,6 +362,7 @@ class InstallerBuild(unittest.TestCase):
                                                           '--verify', 'HEAD'], text=True)
                     self.assertEqual(len(calls), 6)
                     self.assertEqual(seed_sets[0], seed_sets[1])
+                    self.assertEqual(profiles_reads, [0, 3, 6], 'read native metadata once per generation')
                     metadata_check.assert_called()
                     self.assertEqual(fit_check.call_count, 4)
                     self.assertEqual(fit_check.call_args.kwargs['kind'], 'recovery')

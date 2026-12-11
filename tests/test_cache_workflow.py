@@ -189,9 +189,11 @@ class WorkflowTests(unittest.TestCase):
             source.write_bytes(b'restored')
             output = base / 'output'
             env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output))
+            key = MATRIX['dl'] + 'old'
             def run(name):
                 item = step(name)
-                values = {'steps.download.outputs.matched-key': MATRIX['dl'] + 'old'}
+                values = {'steps.dl_restore.outputs.matched-key': key,
+                          'steps.download.outputs.matched-key': key}
                 block = render(item['run'], values)
                 if name == 'Prepare build environment':
                     block = block.split('[ -f "user/default/config.diff" ]', 1)[0]
@@ -200,12 +202,47 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
             run('Prepare build environment')
             run('Check download cache changes')
-            self.assertEqual(output.read_text(), 'save=false\n')
+            self.assertEqual(output.read_text(), f'matched-key={key}\nsave=false\n')
             module = dl / 'go-mod-cache/module.zip'
             module.parent.mkdir()
             module.write_bytes(b'added during compile')
             run('Check download cache changes')
-            self.assertEqual(output.read_text(), 'save=false\nsave=true\n')
+            self.assertEqual(output.read_text(), f'matched-key={key}\nsave=false\nsave=true\n')
+
+    def test_download_uses_effective_cache_key_from_environment(self):
+        key = MATRIX['dl'] + 'old'
+        for mode, effective in (('warm', key), ('cleared', ''), ('baseline-unavailable', key)):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                (base / 'scripts').symlink_to(ROOT / 'scripts', target_is_directory=True)
+                dl = base / 'dlcache'
+                dl.mkdir()
+                (dl / 'source.tar').write_bytes(b'warm bytes')
+                if mode == 'cleared':
+                    (dl / 'linked').symlink_to('source.tar')
+                if mode == 'baseline-unavailable':
+                    (base / 'dlcache-before.json').mkdir()
+                prepared = base / 'prepared'
+                output = base / 'download'
+                env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(prepared))
+                values = {'steps.dl_restore.outputs.matched-key': key}
+                item = step('Prepare build environment')
+                block = render(item['run'], values).split('[ -f "user/default/config.diff" ]', 1)[0]
+                result = subprocess.run(['bash', '-e', '-c', 'sudo() { "$@"; };\n' + block],
+                                        cwd=base, env=dict(env, **render_env(item, values)),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((dl / 'source.tar').exists(), mode != 'cleared')
+                self.assertTrue(prepared.is_file(), 'environment did not emit an effective cache key')
+                self.assertEqual(prepared.read_text(), f'matched-key={effective}\n')
+                values['steps.environment.outputs.matched-key'] = effective
+                item = step('Download sources')
+                block = render(item['run'], values)
+                result = subprocess.run(['bash', '-e', '-c', 'docker_exec() { :; };\n' + block],
+                                        cwd=base, env=dict(env, GITHUB_OUTPUT=str(output), **render_env(item, values)),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read_text(), f'matched-key={effective}\n')
 
     def test_cache_restore_contract(self):
         tc = step('tc')
@@ -287,9 +324,10 @@ class WorkflowTests(unittest.TestCase):
             block = block.split('[ -f "user/default/config.diff" ]', 1)[0]
             stub = 'sudo() { printf "%s\\n" "$*"; };\n'
             result = subprocess.run(['bash', '-e', '-c', stub + block], cwd=tmp,
+                                    env=dict(os.environ, GITHUB_OUTPUT=str(Path(tmp) / 'output')),
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('dlcache.py prepare dlcache', result.stdout)
+            self.assertIn('dlcache.py prepare dlcache', (Path(tmp) / 'output').read_text())
 
     def test_cache_save_cleanup_order_and_failure_gates(self):
         workflow = yaml.safe_load(ENTRY.read_text())

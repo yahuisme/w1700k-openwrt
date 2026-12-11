@@ -24,10 +24,14 @@ def entry(path):
     return dict(name=path.name, size=path.stat().st_size, digest='sha256:' + digest)
 
 
-def native(directory, name):
-    actual = entry(directory / name)
+def native_images(directory):
     data = json.loads((directory / 'profiles.json').read_text())
-    rows = [row for row in data['profiles']['gemtek_w1700k-ubi']['images'] if row.get('name') == name]
+    return data['profiles']['gemtek_w1700k-ubi']['images']
+
+
+def native(directory, name, images):
+    actual = entry(directory / name)
+    rows = [row for row in images if row.get('name') == name]
     if (len(rows) != 1 or rows[0].get('size') != actual['size'] or
             'sha256:' + str(rows[0].get('sha256')) != actual['digest']):
         raise ValueError('Installer input differs from native profiles.json: ' + name)
@@ -103,7 +107,9 @@ def build(source, installer, profile):
     config_lines = (source / '.config').read_text().splitlines()
     if any(line in config_lines for line in ('CONFIG_TARGET_MULTI_PROFILE=y', 'CONFIG_TARGET_PER_DEVICE_ROOTFS=y')):
         raise ValueError('Lean installer requires the single native rootfs')
-    payload, formal_recovery, bootloader = [native(directory, name) for name in (upgrade, recovery, chain)]
+    formal_images = native_images(directory)
+    payload, formal_recovery, bootloader = [native(directory, name, formal_images)
+                                           for name in (upgrade, recovery, chain)]
     if bootloader['size'] > 0x100000:
         raise ValueError('Chainloader exceeds its flash partition')
     verify_fit(directory / upgrade)
@@ -162,7 +168,7 @@ def build(source, installer, profile):
             validate_lean(runtime, seeds)
             if (runtime / 'installer').exists() or (runtime / 'lib/preinit/00_installer').exists():
                 raise ValueError('Lean recovery contains installer entrypoint')
-            inner = native(directory, recovery)
+            inner = native(directory, recovery, native_images(directory))
             if inner['digest'] == formal_recovery['digest']:
                 raise ValueError('Lean recovery was not regenerated')
             verify_fit(directory / recovery, kind='recovery')
@@ -191,7 +197,7 @@ def build(source, installer, profile):
                 if (entry(source / 'files' / relative)['digest'] != digest
                         or entry(roots[0] / relative)['digest'] != digest):
                     raise ValueError('Native installer rootfs differs from frozen input: ' + relative)
-            outer = native(directory, recovery)
+            outer = native(directory, recovery, native_images(directory))
             if outer['digest'] == inner['digest']:
                 raise ValueError('Native recovery was not regenerated with installer payload')
             verify_embedded(directory / recovery, frozen)

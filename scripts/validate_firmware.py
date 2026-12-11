@@ -13,13 +13,17 @@ import sys
 DEVICE = 'gemtek_w1700k-ubi'
 
 
-def _require_packages(lines, packages, label):
-    for package in packages:
-        symbol = 'CONFIG_PACKAGE_' + package
+def _require_enabled(lines, names, label, prefix='CONFIG_'):
+    for name in names:
+        symbol = prefix + name
         selections = [line for line in lines if line.startswith(symbol + '=')
                       or line == '# ' + symbol + ' is not set']
         if selections != [symbol + '=y']:
-            raise ValueError(f'missing/duplicate required {label}: {package}')
+            raise ValueError(f'missing/duplicate required {label}: {name}')
+
+
+def _require_packages(lines, packages, label):
+    _require_enabled(lines, packages, label, prefix='CONFIG_PACKAGE_')
 
 
 def _native_profile(config, targets, distro):
@@ -35,9 +39,9 @@ def _native_profile(config, targets, distro):
     apps = ('airoha-fancontrol', 'airoha-flowsense', 'airoha-npu', 'wifi7', 'wol', 'ttyd')
     _require_packages(lines, (package for app in apps
                               for package in (f'luci-app-{app}', f'luci-i18n-{app}-zh-cn')), 'application')
-    crypto = ('kmod-crypto-hw-eip93', 'kmod-crypto-cbc')
+    manifest_dependencies = ('kmod-crypto-hw-eip93', 'kmod-crypto-cbc', 'kmod-br-netfilter')
     dependencies = ('curl', 'etherwake', 'ttyd', 'kmod-nft-tproxy', 'kmod-tun',
-                    'kmod-inet-diag', 'kmod-netlink-diag', 'apk-openssl', 'wpad-openssl', *crypto)
+                    'kmod-inet-diag', 'kmod-netlink-diag', 'apk-openssl', 'wpad-openssl', *manifest_dependencies)
     _require_packages(lines, dependencies, 'dependency')
     tls_prefix = 'CONFIG_LIBCURL_OPENSSL'
     tls_selections = [line for line in lines if line.startswith(tls_prefix + '=')
@@ -59,10 +63,10 @@ def _native_profile(config, targets, distro):
     profiles = targets / 'airoha/an7581/profiles.json'
     manifest = image.with_name(image_name.removesuffix('-squashfs-sysupgrade.itb') + '.manifest')
     if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size == 0:
-        raise ValueError('missing regular device manifest: kmod-crypto-hw-eip93 / kmod-crypto-cbc')
+        raise ValueError('missing regular device manifest: ' + ' / '.join(manifest_dependencies))
     packages = [line.split(' - ', 1)[0] for line in manifest.read_text().splitlines()
                 if ' - ' in line]
-    for package in crypto:
+    for package in manifest_dependencies:
         if packages.count(package) != 1:
             raise ValueError('missing/duplicate required manifest dependency: ' + package)
     if images != [image] or not image.is_file() or image.is_symlink() or image.stat().st_size == 0:
@@ -113,10 +117,8 @@ def finalize(config, targets, distro):
     except ImportError:
         from firmware_images import collect
     lines = config.read_text().splitlines()
-    for symbol in ('TARGET_ROOTFS_INITRAMFS', 'PACKAGE_u-boot-an7581_gemtek_w1700k',
-                   'PACKAGE_ubi-utils', 'PACKAGE_fitblk'):
-        if lines.count('CONFIG_' + symbol + '=y') != 1:
-            raise ValueError('missing/duplicate native installer dependency: ' + symbol)
+    _require_enabled(lines, ('TARGET_ROOTFS_INITRAMFS', 'PACKAGE_u-boot-an7581_gemtek_w1700k',
+                             'PACKAGE_ubi-utils', 'PACKAGE_fitblk'), 'native installer dependency')
     image, profile, native_upgrade, native_commit = _native_profile(config, targets, distro)
     prefix = f'{distro}-airoha-an7581-{DEVICE}-'
     names = [prefix + suffix + '.itb' for suffix in (

@@ -1,6 +1,8 @@
 # W1700K ImmortalWrt UBI2 Installer
 
-首次刷机、救砖或从 OpenWrt 迁移，请按 [ImmortalWrt 首次刷机 / 完整重装（含救砖）](../w1700k-first-flash.md) 操作。完整重装会清除原有系统与配置。
+已安装修正版 Chainloader、设备标识为 `gemtek,w1700k-ubi` 且 UBI2 兼容版本为 2.0：升级 ImmortalWrt 或从 OpenWrt 迁移请走 [升级与迁移](../w1700k-first-flash.md#升级与迁移)，无需完整重装。
+
+首次刷机、需要完整重装的救砖，或 UBI2 布局旧／不明的迁移，请走 [首次刷机 / 完整重装（含救砖）](../w1700k-first-flash.md)。完整重装会清除原有系统与配置。
 
 本目录维护 W1700K UBI2 安装脚本，运行 overlay 与正式固件分离。安装逻辑源自 Kenneth Kasilag / hurrian 的 W1700K UBI Installer，按 [GPL-3.0](LICENSE) 保留；本项目维护分区预检、原厂数据校验、写入回读与失败停止机制。
 

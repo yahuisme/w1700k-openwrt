@@ -24,7 +24,6 @@ INSTALLER_DIR="/installer"
 RECOVERY_IMAGE="${INSTALLER_DIR}/immortalwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-recovery.itb"
 SYSUPGRADE_IMAGE="${INSTALLER_DIR}/immortalwrt-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb"
 PAYLOAD_MANIFEST="${INSTALLER_DIR}/payload.sha256"
-FACTORY_BIN="${INSTALLER_DIR}/factory.bin"
 
 # ---- Factory layout offsets ----
 FACTORY_BASE_OFF=$((0x00401000))
@@ -262,7 +261,6 @@ get_factory_macs() {
 
 build_factory_volume() {
   local eeprom_bin="$1"
-  local factory_bin_path="$2"
   local eeprom_size
 
   log "Rebuild factory volume as UBI"
@@ -314,8 +312,7 @@ build_factory_volume() {
   write_hex "$FAN_HEX" "$FAN_ID_OFF"
   write_hex "$SER_HEX" "$SERIAL_OFF"
 
-  log "Factory volume built at $FACTORY_BLOB ."
-  cp "$FACTORY_BLOB" "$factory_bin_path"
+  log "Factory volume built at $FACTORY_BLOB."
 }
 
 install_prepare_ubi() {
@@ -416,14 +413,14 @@ get_factory_eeprom "$EEPROM_ABS_OFF" "$EEPROM_LEN" "9079" "$EEPROM_DUMP"
 get_factory_macs "$DSD_OFF" "$DSD_LEN"
 ecc_after="$(read_factory_ecc_failures)"
 [ "$ecc_before" = "$ecc_after" ] || die "mtd0/ecc_failures changed during factory reads ($ecc_before -> $ecc_after)"
-build_factory_volume "$EEPROM_DUMP" "$FACTORY_BIN"
-factory_size="$(wc -c < "$FACTORY_BIN")"
+build_factory_volume "$EEPROM_DUMP"
+factory_size="$(wc -c < "$FACTORY_BLOB")"
 [ "$factory_size" -eq "$FACTORY_SIZE" ] || die "Factory blob length must be $FACTORY_SIZE bytes"
 
 stage "prepare UBI"
 install_prepare_ubi /dev/mtd2
 stage "write factory"
-install_write_factory "$FACTORY_BIN"
+install_write_factory "$FACTORY_BLOB"
 stage "write recovery"
 install_write_recovery "$RECOVERY_IMAGE"
 stage "write fit"

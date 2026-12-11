@@ -17,18 +17,22 @@ from firmware_images import collect
 
 
 class InstallerAcceptance(unittest.TestCase):
-    def test_missing_native_installer_configuration_is_rejected(self):
+    def test_native_installer_configuration_requires_one_explicit_selection(self):
         from validate_firmware import finalize
         system = json.loads((ROOT / 'user/default/build.json').read_text())['system']
         for symbol in ('TARGET_ROOTFS_INITRAMFS', 'PACKAGE_u-boot-an7581_gemtek_w1700k',
                        'PACKAGE_ubi-utils', 'PACKAGE_fitblk'):
-            with self.subTest(symbol=symbol), tempfile.TemporaryDirectory() as tmp:
-                base = Path(tmp)
-                self.fixture(base)
-                config = base / '.config'
-                config.write_text(config.read_text().replace('CONFIG_' + symbol + '=y\n', ''))
-                with self.assertRaisesRegex(ValueError, symbol):
-                    finalize(config, base / 'openwrt_bin/targets', system)
+            name = 'CONFIG_' + symbol
+            selected = name + '=y\n'
+            disabled = '# ' + name + ' is not set\n'
+            for selection in ('', name + '=m\n', disabled, selected * 2, selected + disabled):
+                with self.subTest(symbol=symbol, selection=selection), tempfile.TemporaryDirectory() as tmp:
+                    base = Path(tmp)
+                    self.fixture(base)
+                    config = base / '.config'
+                    config.write_text(config.read_text().replace(selected, selection))
+                    with self.assertRaisesRegex(ValueError, symbol):
+                        finalize(config, base / 'openwrt_bin/targets', system)
 
     def fixture(self, base):
         from test_release_safety import ReleaseTests, IMAGE

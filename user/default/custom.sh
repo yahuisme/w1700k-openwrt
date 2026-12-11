@@ -51,6 +51,7 @@ for file in \
     patches/002-w1700k-cpufreq-resources.patch \
     patches/003-airoha-fan-init.patch \
     patches/005-eip93-cbc-dependency.patch \
+    patches/006-w1700k-native-fit-check.patch \
     patches/920-wifi-non-mlo-ap-txpower.patch \
     patches/921-wifi-fractional-txpower.patch \
     patches/610-w1700k-power-30.patch \
@@ -116,17 +117,19 @@ check_native_reset() (
     shopt -s nullglob
     cd "$NPU_PATCH_DIR" || return 1
     [[ ! -e series && ! -L series ]] || return 1
-    local -a clock=(25[3-9]-*.patch 600-08-clk-en7523-add-support-for-probing-SCU-child.patch)
-    local -a obsolete=(600-0[1-57]-*.patch 600-09-*.patch 600-1[0-2]-*.patch
-                       609-0[12]-*.patch 610-0[1-3]-*.patch
-                       913-clk-en7523-reset-PCIE-HB-on-init.patch)
+    # patch-kernel.sh reads non-directory entries regardless of suffix.
+    local -a clock=()
     local file
-    for file in "${obsolete[@]}"; do
-        [[ ! -e "$file" && ! -L "$file" ]] || return 1
+    for file in 25[3-9]-* 600-08-* 600-0[1-57]-* 600-09-* 600-1[0-2]-* \
+                609-0[12]-* 610-0[1-3]-* 913-clk-en7523-reset-PCIE-HB-on-init*; do
+        [[ ! -L "$file" ]] || return 1
+        [[ -d "$file" ]] && continue
+        case "$file" in
+            25[3-9]-*|600-08-*) [[ -f "$file" ]] || return 1; clock+=("$file") ;;
+            *) return 1 ;;
+        esac
     done
-    for file in "${clock[@]}"; do
-        [[ -f "$file" && ! -L "$file" ]] || return 1
-    done
+    [[ ${#clock[@]} -eq 19 ]] || return 1
     local digest
     digest=$(sha256sum -- "${clock[@]}" | sha256sum) || return 1
     [[ "$digest" == '0ceb37067bc7c69480cb0513dff2320399500c42dda80327143d99f2b2bc6c65  -' ]]
@@ -141,6 +144,10 @@ if [ "$(sed -n '/^define KernelPackage\/crypto-hw-eip93$/,/^endef$/p' package/ke
 fi
 CBC_PATCH="$PATCH_DIR/patches/005-eip93-cbc-dependency.patch"
 patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch --dry-run < "$CBC_PATCH"
+# Extend the native AN7581 FIT check used by the formal system and Recovery.
+FIT_PATCH="$PATCH_DIR/patches/006-w1700k-native-fit-check.patch"
+patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch --dry-run < "$FIT_PATCH"
+patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch < "$FIT_PATCH"
 patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch < "$CBC_PATCH"
 # Backport the reviewed ttyd event loop fix.
 TTYD_RECIPE=feeds/packages/utils/ttyd

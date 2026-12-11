@@ -16,6 +16,13 @@ class InstallerDocsTest(unittest.TestCase):
         text = (ROOT / GUIDE).read_text()
         self.assertIn(f']({GUIDE})', readme)
         self.assertIn(f'](../{GUIDE})', installer_readme)
+        routing, reinstall = installer_readme.split('\n\n')[1:3]
+        self.assertIn(f'](../{GUIDE}#升级与迁移)', routing)
+        self.assertIn('## 升级与迁移\n', text)
+        for requirement in ('修正版 Chainloader', 'gemtek,w1700k-ubi', '2.0', '无需完整重装'):
+            self.assertIn(requirement, routing)
+        self.assertIn('布局旧／不明', reinstall)
+        self.assertIn('完整重装会清除原有系统与配置', reinstall)
         self.assertIn('[PuTTY 中文版](https://github.com/larryli/putty)', text)
         self.assertIn('[Tftpd64 官方下载](https://github.com/PJO2/tftpd64/releases/)', text)
         self.assertIn('# W1700K ImmortalWrt', text)

@@ -156,7 +156,7 @@ mac_valid() {
 }
 
 mac_to_hex() {
-  echo "$1" | tr -d :
+  echo "$1" | sed 's/://g;y/ABCDEF/abcdef/'
 }
 
 str_to_hex() {
@@ -170,11 +170,15 @@ hex_to_bytes() {
 }
 
 write_hex() {
-  local bytes
+  local bytes actual
   # Check conversion separately: printf with a command substitution hides errors.
   bytes="$(hex_to_bytes "$1")" || die "Factory hex conversion failed"
   printf '%b' "$bytes" > "$FACTORY_TMP/field.bin"
   dd if="$FACTORY_TMP/field.bin" of="$FACTORY_BLOB" bs=1 seek="$2" conv=notrunc 2>/dev/null
+  actual="$(hexdump -v -s "$2" -n "$((${#1} / 2))" -e '1/1 "%02x"' "$FACTORY_BLOB")"
+  if [ -z "$1" ] || [ "$actual" != "$1" ]; then
+    die "Factory field mismatch at $2"
+  fi
 }
 
 get_dsd_value() {
@@ -416,6 +420,8 @@ ecc_after="$(read_factory_ecc_failures)"
 build_factory_volume "$EEPROM_DUMP"
 factory_size="$(wc -c < "$FACTORY_BLOB")"
 [ "$factory_size" -eq "$FACTORY_SIZE" ] || die "Factory blob length must be $FACTORY_SIZE bytes"
+# A short dd input can leave a full-length but zero-padded factory volume.
+cmp -n "$EEPROM_LEN" "$EEPROM_DUMP" "$FACTORY_BLOB" || die "EEPROM copy mismatch"
 
 stage "prepare UBI"
 install_prepare_ubi /dev/mtd2

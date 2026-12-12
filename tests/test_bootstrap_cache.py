@@ -185,6 +185,15 @@ class BootstrapTests(unittest.TestCase):
             self.assertEqual(link.readlink(), self.root / 'scripts' / script)
         self.assertEqual((self.root / 'build_dir/host/ccache-1.0/.built').stat().st_mtime_ns, ns)
 
+    def test_empty_prereq_script_is_rejected_before_restore(self):
+        m = self.module()
+        self.artifacts()
+        self.prereq_scripts()
+        m.pack(self.root, self.cache, 'tb-one')
+        (self.root / 'scripts/xxdi.pl').write_bytes(b'')
+        with self.assertRaisesRegex(ValueError, 'prerequisite script'):
+            m.restore(self.root, self.cache, 'tb-one')
+
     def test_prereq_script_writable_ancestor_is_rejected(self):
         m = self.module()
         self.artifacts()

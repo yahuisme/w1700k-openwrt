@@ -92,10 +92,12 @@ class EmbeddedInstaller(unittest.TestCase):
                 names = ['carrier']
             cpio = subprocess.check_output(['cpio', '--quiet', '--absolute-filenames', '-o', '-H', 'newc'],
                                            input=('\n'.join(names)+'\n').encode(), cwd=files)
-        if fault == 'later-overlay':
+        if fault in ('later-overlay', 'later-crc', 'first-crc'):
             (files / 'installer/install.sh').write_bytes(b'wrong later overlay')
-            cpio += subprocess.check_output(['cpio', '--quiet', '--absolute-filenames', '-o', '-H', 'newc'],
+            fmt = 'newc' if fault == 'later-overlay' else 'crc'
+            extra = subprocess.check_output(['cpio', '--quiet', '-o', '-H', fmt],
                                             input=b'installer/install.sh\n', cwd=files)
+            cpio = extra + cpio if fault == 'first-crc' else cpio + extra
         if archive is not None: cpio = rewrite_newc(cpio, archive)
         if fault == 'truncated': cpio = cpio[:-1024]
         kernel = b'fake arm64 kernel header\0' + b'070701 not an archive\0'
@@ -308,6 +310,13 @@ class EmbeddedInstaller(unittest.TestCase):
             installer_payload.verify_fit(image, kind='recovery')
             with self.assertRaisesRegex(ValueError, 'Missing/late embedded input parent: lib/preinit'):
                 installer_payload.verify_embedded(image, expected)
+
+    def test_crc_archives_cannot_precede_or_overlay_native_newc(self):
+        for fault, error in (('first-crc', 'Expected native newc'), ('later-crc', 'additional initramfs')):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                image, expected = self.fixture(Path(tmp), fault)
+                with self.assertRaisesRegex(ValueError, error):
+                    installer_payload.verify_embedded(image, expected)
 
     def test_final_fit_matches_every_frozen_input(self):
         verify = getattr(installer_payload, 'verify_embedded', None)

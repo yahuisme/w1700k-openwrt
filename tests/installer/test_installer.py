@@ -349,6 +349,8 @@ read -r answer
 
     def test_dynamic_volume_padding_is_ignored(self):
         # Padding is valid, but copying each volume into tmpfs is not needed.
+        raw = (self.root / 'dev/mtd0').read_bytes()
+        self.put('dev/mtd0', raw.replace(b'02:11:22:33:44:55', b'02:aB:Cd:Ef:00:55'))
         self.stub("head", "exit 77\n")
         self.stub("ubiupdatevol", 'cp "$2" "$1"\nprintf "\\377\\377" >> "$1"\n')
         p = self.run_installer()
@@ -360,7 +362,7 @@ read -r answer
         self.assertEqual(len(factory), 0x10000)
         expected = bytearray(0x10000)
         expected[:0x1e00] = b"\x90\x79" + b"E" * (0x1e00 - 2)
-        expected[0x5000:0x5006] = bytes.fromhex('021122334455')
+        expected[0x5000:0x5006] = bytes.fromhex('02abcdef0055')
         expected[0x6000:0x6006] = bytes.fromhex('021122334466')
         expected[0x7000:0x7003] = b'FAN'
         expected[0x8000:0x8006] = b'SERIAL'
@@ -467,7 +469,7 @@ esac
             f.write(b"XX")
             f.seek(0x425000)
             f.write(b"\x90\x79" + b"E" * (0x1e00 - 2))
-        self.stub("hexdump", '''if [ "$1" = -v ] && [ "$2" = -s ]; then
+        self.stub("hexdump", '''if [ "$1" = -v ] && [ "$2" = -s ] && [ "$8" = /dev/mtd0 ]; then
   echo "$3" >> /probes
   if [ "$3" = 4214784 ]; then
     case "$(cat /probe_fault)" in
@@ -609,6 +611,19 @@ exec /bin/busybox dd "$@"
         self.assertIn('Factory blob length must be 65536 bytes', result.stdout)
         self.assertEqual(self.calls, '', result.stdout)
         self.assertEqual((self.root / FACTORY_BLOB).stat().st_size, 65535)
+
+    def test_short_factory_inputs_stop_before_ubi_mutation(self):
+        for name, diagnostic in (('eeprom', 'EEPROM copy mismatch'), ('field', 'Factory field mismatch')):
+            with self.subTest(name=name):
+                self.stub('dd', f'''if [ "$1" = if=/tmp/factory-build/{name}.bin ]; then
+  head -c 2 "${{1#if=}}" > /tmp/short && cat /tmp/short > "${{1#if=}}" || exit 9
+fi
+exec /bin/busybox dd "$@"
+''')
+                result = self.run_installer()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(diagnostic, result.stdout)
+                self.assertEqual(self.calls, '', result.stdout)
 
     def test_vendor_reads_are_byte_exact_and_take_one_bounded_block_each(self):
         raw = bytearray((self.root / 'dev/mtd0').read_bytes())

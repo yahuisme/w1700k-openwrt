@@ -62,7 +62,7 @@ class InstallerDocsTest(unittest.TestCase):
         self.assertEqual(blocks[0].splitlines(), ['setenv serverip 192.168.1.10', 'setenv ipaddr 192.168.1.1'])
         self.assertEqual(blocks[1], 'tftpboot 0x89000000 tclinux.bin')
         self.assertIn('本次发布的 Chainloader 改名为 `tclinux.bin`', flash)
-        self.assertIn('仅临时生效，不执行 `saveenv`', flash)
+        self.assertIn('此时不要执行 `saveenv`，后续保存启动命令时可能会一并保存这两个地址', flash)
         self.assertIn('bootcmd=flash read 0x600000 0x100000 $loadaddr; bootm', flash)
         self.assertIn('有截断、缺项或多余引号时不要擦写', flash)
         self.assertEqual(blocks[2].splitlines(), [
@@ -75,7 +75,7 @@ class InstallerDocsTest(unittest.TestCase):
         self.assertIn('每步确认成功后再继续；如有报错，停在原厂 U-Boot，不要重启', flash.split(blocks[2], 1)[0])
         self.assertIn('断电重启，再次中断原厂启动，重设两个临时 IP', text.split('**TFTP 失败**', 1)[1])
         installer = text.split('### 启动 Installer', 1)[1].split('## 4.', 1)[0]
-        self.assertLess(installer.index('移除临时的 `tclinux.bin`'), installer.index('Boot installer via TFTP.'))
+        self.assertIn('执行 `reset` 前，从 TFTP 目录移除临时的 `tclinux.bin`', flash.split(blocks[2], 1)[0])
         self.assertIn('默认只有约 3 秒；立即用方向键', installer)
         self.assertIn('重启进入 Chainloader 菜单即可，无需重刷', installer)
         self.assertIn('只放这次下载的两个文件', text)

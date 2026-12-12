@@ -84,7 +84,7 @@ DNS：      留空
 
 先核对下载的文件，将 `C:\tftp` 中本次发布的 Chainloader 改名为 `tclinux.bin`，Installer 文件名不变。不要用旧的 `tclinux.bin`。原厂 U-Boot 可能截断长命令，以下命令不要合成一行。
 
-通电，看到第一处 `Hit any key to stop autoboot` 时按 Enter 或空格。停在原厂 U-Boot 后快速逐行设置 TFTP 地址（仅临时生效，不执行 `saveenv`）：
+通电，看到第一处 `Hit any key to stop autoboot` 时按 Enter 或空格。停在原厂 U-Boot 后快速逐行设置 TFTP 地址。此时不要执行 `saveenv`，后续保存启动命令时可能会一并保存这两个地址。
 
 ```text
 setenv serverip 192.168.1.10
@@ -108,7 +108,7 @@ tftpboot 0x89000000 tclinux.bin
 
 用 `printenv bootcmd` 核对实际值应为 `bootcmd=flash read 0x600000 0x100000 $loadaddr; bootm`（`$loadaddr` 应原样显示）。有截断、缺项或多余引号时不要擦写。
 
-确认 Chainloader 写入成功后才执行 `saveenv`，避免过早保存指向未写好镜像的启动命令。确认 `saveenv` 成功、Tftpd64 正在运行且目录中有 Installer，再重启。
+确认 Chainloader 写入成功后才执行 `saveenv`，避免过早保存指向未写好镜像的启动命令。执行 `reset` 前，从 TFTP 目录移除临时的 `tclinux.bin`，避免误用。确认 `saveenv` 成功、Tftpd64 正在运行且目录中有 Installer，再重启。
 
 ```text
 setenv one flash read 0x600000 0x100000 \$loadaddr
@@ -122,8 +122,6 @@ reset
 ```
 
 ### 启动 Installer
-
-Chainloader 写入成功后，从 TFTP 目录移除临时的 `tclinux.bin`，避免它被误当成 Installer 提供给设备。
 
 Chainloader 菜单出现后，默认只有约 3 秒；立即用方向键选中下列项目，再按 Enter：
 

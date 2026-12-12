@@ -13,29 +13,31 @@ import sys
 DEVICE = 'gemtek_w1700k-ubi'
 
 
+def _require_selection(lines, name, value, label, prefix='CONFIG_'):
+    symbol = prefix + name
+    selections = [line for line in lines if line.startswith(symbol + '=')
+                  or line == '# ' + symbol + ' is not set']
+    if selections != [symbol + '=' + value]:
+        raise ValueError(f'missing/duplicate required {label}: {name}')
+
+
 def _require_enabled(lines, names, label, prefix='CONFIG_'):
     for name in names:
-        symbol = prefix + name
-        selections = [line for line in lines if line.startswith(symbol + '=')
-                      or line == '# ' + symbol + ' is not set']
-        if selections != [symbol + '=y']:
-            raise ValueError(f'missing/duplicate required {label}: {name}')
+        _require_selection(lines, name, 'y', label, prefix)
 
 
 def _require_packages(lines, packages, label):
     _require_enabled(lines, packages, label, prefix='CONFIG_PACKAGE_')
 
 
-def _native_profile(config, targets, distro):
+def _native_profile(lines, targets, distro):
     if distro != 'immortalwrt':
         raise ValueError('unsupported distribution: ' + distro)
     image_name = f'{distro}-airoha-an7581-{DEVICE}-squashfs-sysupgrade.itb'
-    lines = config.read_text().splitlines()
-    for required in ('CONFIG_TARGET_airoha=y', 'CONFIG_TARGET_airoha_an7581=y',
-                     f'CONFIG_TARGET_airoha_an7581_DEVICE_{DEVICE}=y',
-                     'CONFIG_TARGET_BOARD="airoha"', 'CONFIG_TARGET_SUBTARGET="an7581"'):
-        if lines.count(required) != 1:
-            raise ValueError('missing/duplicate final target: ' + required)
+    _require_enabled(lines, ('TARGET_airoha', 'TARGET_airoha_an7581',
+                             f'TARGET_airoha_an7581_DEVICE_{DEVICE}'), 'final target')
+    _require_selection(lines, 'TARGET_BOARD', '"airoha"', 'final target')
+    _require_selection(lines, 'TARGET_SUBTARGET', '"an7581"', 'final target')
     apps = ('airoha-fancontrol', 'airoha-flowsense', 'airoha-npu', 'wifi7', 'wol', 'ttyd')
     _require_packages(lines, (package for app in apps
                               for package in (f'luci-app-{app}', f'luci-i18n-{app}-zh-cn')), 'application')
@@ -102,7 +104,7 @@ def _check_native_upgrade(measured, native):
 
 
 def validate(config, targets, distro):
-    image, _, native, _ = _native_profile(config, targets, distro)
+    image, _, native, _ = _native_profile(config.read_text().splitlines(), targets, distro)
     with image.open('rb') as stream:
         actual = hashlib.file_digest(stream, 'sha256').hexdigest()
     measured = dict(name=image.name, size=image.stat().st_size, digest='sha256:' + actual)
@@ -119,7 +121,7 @@ def finalize(config, targets, distro):
     lines = config.read_text().splitlines()
     _require_enabled(lines, ('TARGET_ROOTFS_INITRAMFS', 'PACKAGE_u-boot-an7581_gemtek_w1700k',
                              'PACKAGE_ubi-utils', 'PACKAGE_fitblk'), 'native installer dependency')
-    image, profile, native_upgrade, native_commit = _native_profile(config, targets, distro)
+    image, profile, native_upgrade, native_commit = _native_profile(lines, targets, distro)
     prefix = f'{distro}-airoha-an7581-{DEVICE}-'
     names = [prefix + suffix + '.itb' for suffix in (
         'squashfs-sysupgrade', 'initramfs-installer', 'chainload-uboot')]

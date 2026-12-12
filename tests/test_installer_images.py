@@ -17,6 +17,21 @@ from firmware_images import collect
 
 
 class InstallerAcceptance(unittest.TestCase):
+    def test_conflicting_targets_rejected_at_both_gates(self):
+        from validate_firmware import DEVICE, finalize, validate
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            self.fixture(base)
+            config = base / '.config'
+            original = config.read_text()
+            for line in ('# CONFIG_TARGET_airoha is not set', '# CONFIG_TARGET_airoha_an7581 is not set',
+                         f'# CONFIG_TARGET_airoha_an7581_DEVICE_{DEVICE} is not set',
+                         'CONFIG_TARGET_BOARD="wrong"', 'CONFIG_TARGET_SUBTARGET="wrong"'):
+                config.write_text(original + '\n' + line + '\n')
+                for gate in (validate, finalize):
+                    with self.subTest(line=line, gate=gate), self.assertRaisesRegex(ValueError, 'final target'):
+                        gate(config, base / 'openwrt_bin/targets', 'immortalwrt')
+
     def test_native_installer_configuration_requires_one_explicit_selection(self):
         from validate_firmware import finalize
         system = json.loads((ROOT / 'user/default/build.json').read_text())['system']

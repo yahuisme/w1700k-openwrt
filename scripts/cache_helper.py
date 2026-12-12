@@ -217,18 +217,19 @@ def cleanup(prefix, keep, before):
         confirmed = saved_ids(entries, keep, ref) - before_ids
         if not confirmed:
             raise ValueError('no new positive-size cache ID for the saved key and branch')
-        old = [e for e in entries if owner(e['key']) == prefix
+        # Only prune IDs seen before the save; a later writer may share this tier.
+        owned = {e['id'] for e in entries if owner(e['key']) == prefix}
+        old = [e['id'] for e in entries if e['id'] in before_ids and e['id'] in owned
                and e['ref'] == ref and e['key'] != keep]
-        protected = {e['id'] for e in entries
-                     if owner(e['key']) == prefix and e not in old}
-        for e in old:
-            subprocess.run(['gh', 'cache', 'delete', str(e['id'])], check=True)
-            deleted.append(e['id'])
+        protected = owned.difference(old)
+        for cache_id in old:
+            subprocess.run(['gh', 'cache', 'delete', str(cache_id)], check=True)
+            deleted.append(cache_id)
         after = readback()
         remaining = {e['id'] for e in after}
         if not confirmed & saved_ids(after, keep, ref) or not protected <= remaining:
             raise ValueError('new/protected cache retention readback failed')
-        if any(e['id'] in remaining for e in old):
+        if not remaining.isdisjoint(old):
             raise ValueError('old generation deletion not confirmed')
         print(f'cache cleanup verified: removed {len(deleted)} old generations; new/protected retained')
         return True

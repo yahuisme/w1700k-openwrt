@@ -157,9 +157,11 @@ def verify_embedded(path, expected):
         raise ValueError('Installer expanded kernel exceeds Chainloader boot limit')
     if not decoder.eof:
         raise ValueError('Truncated installer kernel compression')
-    def header_at(position):
+
+    def header_at(position, *, scanning=False):
         header = data[position + 6:position + 110]
-        if (position % 4 or data[position:position + 6] != b'070701'
+        magic = data[position:position + 6]
+        if (position % 4 or not (magic == b'070701' or scanning and magic == b'070702')
                 or len(header) != 104 or any(c not in b'0123456789abcdefABCDEF' for c in header)):
             raise ValueError('Invalid newc header')
         fields = [int(header[i:i + 8], 16) for i in range(0, 104, 8)]
@@ -175,17 +177,21 @@ def verify_embedded(path, expected):
             raise ValueError('Invalid newc data range')
         return fields, name, body
 
-    # Skip kernel string literals, then commit to the first valid native newc
-    # header. Never search inside member data after recognizing an archive.
-    start = data.find(b'070701')
-    while start >= 0:
-        try:
-            header_at(start)
-            break
-        except (ValueError, UnicodeError):
-            start = data.find(b'070701', start + 1)
+    # Linux also unpacks CRC cpio. Ignore kernel literals, not extra archives.
+    def find_archive(offset):
+        while (pos := data.find(b'07070', offset)) >= 0:
+            try:
+                header_at(pos, scanning=True)
+                return pos
+            except ValueError:
+                offset = pos + 1
+        return -1
+
+    start = find_archive(0)
     if start < 0:
         raise ValueError('Missing embedded installer archive')
+    if not data.startswith(b'070701', start):
+        raise ValueError('Expected native newc installer archive')
     entries, position = {}, start
     parents = {str(parent) for name in expected for parent in Path(name).parents}
     ready_parents = {'.'}  # Linux starts with a root even without a newc root record.
@@ -240,13 +246,7 @@ def verify_embedded(path, expected):
         raise ValueError('Embedded installer input differs from frozen bytes')
     # The native producer uses one archive. Reject any additional valid archive
     # after its trailer rather than accepting later path replacements.
-    later = data.find(b'070701', position)
-    while later >= 0:
-        try:
-            header_at(later)
-        except (ValueError, UnicodeError):
-            later = data.find(b'070701', later + 1)
-            continue
+    if find_archive(position) >= 0:
         raise ValueError('Unexpected additional initramfs archive')
 
 

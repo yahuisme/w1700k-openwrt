@@ -318,6 +318,11 @@ class HelperTests(unittest.TestCase):
     def cleanup(self, key=TC + 'new', prefix=TC, before='[2,3,4,5,6,7,8]'):
         return self.run_helper('cleanup', prefix, key, before)
 
+    def test_cleanup_preserves_generations_first_seen_after_admission(self):
+        self.reset([entry(1, TC + 'new'), entry(2, TC + 'old'), entry(3, TC + 'later')])
+        self.assertIn('cleanup verified', self.cleanup(before='[2]'))
+        self.assertEqual(self.deletes(), [['cache', 'delete', '2']])
+
     def test_delayed_save_visibility_rechecks_before_deleting(self):
         from unittest.mock import patch
         for prefix in h.SLOTS:

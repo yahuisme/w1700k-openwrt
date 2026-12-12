@@ -207,9 +207,9 @@ def _link_target(name, entry, root):
                 if any(not p.is_dir() or stat.S_IMODE(p.stat().st_mode) & 0o7022
                        for p in (root, root / 'scripts')):
                     raise ValueError('unsafe prerequisite script ancestor: ' + name)
-                if (not target.is_file() or not os.access(target, os.X_OK)
-                        or stat.S_IMODE(target.stat().st_mode) & 0o7022):
-                    raise ValueError('unsafe/nonexecutable prerequisite script: ' + name)
+                if (not target.is_file() or not target.stat().st_size
+                        or not os.access(target, os.X_OK) or target.stat().st_mode & 0o7022):
+                    raise ValueError('unsafe/empty/nonexecutable prerequisite script: ' + name)
             return target
         # Prerequisite compiler/tools links may intentionally reference builder OS files.
         # They are never dereferenced into the archive and are accepted only in the
@@ -251,7 +251,7 @@ def validate_archive(archive, root):
     with gzip.GzipFile(archive, 'rb') as stream, tarfile.open(fileobj=stream, mode='r:') as tf:
         for entry in tf:
             name = entry.name.rstrip('/')
-            if (not allowed(name) or Path(name).is_absolute()
+            if (not allowed(name)
                     or any(part in ('', '.', '..') for part in name.split('/'))
                     or name in members):
                 raise ValueError('unsafe/duplicate archive path: ' + name)
@@ -264,12 +264,13 @@ def validate_archive(archive, root):
         while stream.read(1024 * 1024):
             pass
     for name, entry in members.items():
-        parent = Path(name).parent
-        while str(parent) != '.':
-            existing = members.get(parent.as_posix())
+        # Header validation already requires canonical slash-separated paths.
+        parent = name.rpartition('/')[0]
+        while parent:
+            existing = members.get(parent)
             if existing and not existing.isdir():
                 raise ValueError('archive writes through a link/non-directory')
-            parent = parent.parent
+            parent = parent.rpartition('/')[0]
         if entry.issym() or entry.islnk():
             # Do not collapse '..' over an archive symlink: lexical normalization
             # alone can conceal an OS-resolved escape through an intermediate link.
